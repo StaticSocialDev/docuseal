@@ -21,7 +21,7 @@ document = HexaPDF::Document.new
 bytes = StringIO.new
 document.write(bytes)
 blob = ActiveStorage::Blob.create_and_upload!(io: bytes.tap(&:rewind), filename: 'fictional.pdf',
-                                               content_type: 'application/pdf', metadata: { pdf: { number_of_pages: 3 } })
+                                              content_type: 'application/pdf', metadata: { pdf: { number_of_pages: 3 } })
 attachment = template.documents_attachments.create!(blob:)
 customer_role, reviewer_role, anchor, detail = Array.new(4) { SecureRandom.uuid }
 area = lambda do |page|
@@ -75,7 +75,8 @@ saved_message = 'Your signature was saved, but processing may be delayed. Please
   target.define_singleton_method(method_name) { |*_args| raise "fictional #{failure} failure" }
   before = queued.length
   begin
-    Submitters::SubmitValues.call(signer.reload, params.call({ detail => 'fictional answer' }, completed: true), request)
+    Submitters::SubmitValues.call(signer.reload, params.call({ detail => 'fictional answer' }, completed: true),
+                                  request)
     raise 'Post-commit error was not reported'
   rescue Submitters::SubmitValues::CompletionPending => e
     raise 'Incorrect saved-signature error' unless e.message == saved_message && e.cause&.message == "fictional #{failure} failure"
@@ -84,9 +85,10 @@ saved_message = 'Your signature was saved, but processing may be delayed. Please
   end
   work = BranchCompletionWork.find_by!(submitter: signer)
   raise 'Completed signing state was not retained' unless signer.reload.completed_at? &&
-    submission.reload.branching_locked_route['choice_ids'][anchor] == 'entity' && !work.finished_at?
+                                                          submission.reload.branching_locked_route['choice_ids'][anchor] == 'entity' && !work.finished_at?
   raise 'Completion work was not enqueued once' unless queued.length == before + 1 &&
-    queued.last['branch_completion_work_id'] == work.id
+                                                       queued.last['branch_completion_work_id'] == work.id
+
   puts "#{failure} error: signed state retained and completion work queued once."
 end
 
@@ -103,7 +105,8 @@ end
   end
   begin
     begin
-      Submitters::SubmitValues.call(signer.reload, params.call({ detail => 'fictional answer' }, completed: true), request)
+      Submitters::SubmitValues.call(signer.reload, params.call({ detail => 'fictional answer' }, completed: true),
+                                    request)
       raise 'Completion queue failure was not reported' unless outcome == 'success'
     rescue Submitters::SubmitValues::CompletionPending => e
       expected = outcome == 'nil' ? 'Completion job was not queued' : 'fictional completion queue failure'
@@ -112,6 +115,7 @@ end
     work = BranchCompletionWork.find_by!(submitter: signer)
     raise 'Completed signing state was not retained' unless signer.reload.completed_at? && submission.reload.branching_locked_route
     raise 'Incorrect completion enqueue' unless attempts.size == 1 && attempts.first['branch_completion_work_id'] == work.id
+
     puts "Completion queue #{outcome}: signed state retained and one enqueue attempted."
   ensure
     ProcessSubmitterCompletionJob.define_singleton_method(:perform_async, original)

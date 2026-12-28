@@ -9,7 +9,7 @@ class BranchCompletionWork < ApplicationRecord
     token = SecureRandom.uuid
     now = Time.current
     changed = self.class.where(id:, processing_token: nil, processing_started_at: nil,
-                                     side_effects_started_at: nil, finished_at: nil)
+                               side_effects_started_at: nil, finished_at: nil)
                         .update_all(processing_token: token, processing_started_at: now, updated_at: now,
                                     worker_protocol: worker_backend_pid ? 'pg_session_v1' : nil,
                                     worker_backend_pid:)

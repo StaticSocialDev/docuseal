@@ -47,7 +47,11 @@ class SubmitFormValuesController < ApplicationController
 
       value = @submitter.values[field['uuid']]
       attachment = @submitter.attachments.where(created_at: params[:after]..).find_by(uuid: value) if value.present?
-      render json: { value:, attachment: attachment&.as_json(only: %i[uuid created_at], methods: %i[url filename content_type]) }
+      render json: { value:,
+                     attachment: attachment&.as_json(only: %i[uuid created_at],
+                                                     methods: %i[
+                                                       url filename content_type
+                                                     ]) }
     end
   rescue Branching::InvalidRoute
     head :not_found

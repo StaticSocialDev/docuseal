@@ -79,13 +79,17 @@ module Submissions
         last_submitter = submitters.select(&:completed_at?).max_by(&:completed_at)
 
         if with_documents
-          json['documents'] = serialized_submitters.find { |e| e['id'] == last_submitter&.id }&.fetch('documents', []) || []
+          json['documents'] = serialized_submitters.find { |e|
+            e['id'] == last_submitter&.id
+          }&.fetch('documents', []) || []
         end
 
         artifact_urls = Branching::ArtifactUrls.call(submission, expires_at:) if branched
         json['audit_log_url'] = branched ? artifact_urls[:audit] : submission.audit_log_url(expires_at:)
-        json['combined_document_url'] = branched ? artifact_urls[:combined] : submission.combined_document_url(expires_at:)
-        json['combined_document_url'] ||= maybe_build_combined_url(submitters, submission, params, expires_at:) unless branched
+        json['combined_document_url'] =
+          branched ? artifact_urls[:combined] : submission.combined_document_url(expires_at:)
+        json['combined_document_url'] ||= maybe_build_combined_url(submitters, submission, params,
+                                                                   expires_at:) unless branched
 
         json['status'] = 'completed'
         json['completed_at'] = submission.completed_at.as_json

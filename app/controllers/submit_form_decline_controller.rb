@@ -46,7 +46,8 @@ class SubmitFormDeclineController < ApplicationController
   def decline_branched
     @submitter = Branching::RouteLock.with_submitter(@submitter.id) do |signer, submission|
       @submitter = signer
-      raise Branching::InvalidRoute, 'Signer cannot decline' unless signer.slug == params[:submit_form_slug] && declinable?
+      raise Branching::InvalidRoute,
+            'Signer cannot decline' unless signer.slug == params[:submit_form_slug] && declinable?
 
       values = (signer.preferences['default_values'] || {}).deep_dup
       if submission.branching_locked_route

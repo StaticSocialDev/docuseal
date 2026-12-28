@@ -31,6 +31,7 @@ module Branching
         unless options.all? { |option| option['value'].is_a?(String) && !option['value'].match?(/\A[[:space:]]*\z/) }
           raise InvalidRoute, 'Branching options need explicit labels'
         end
+
         values = values_by_role[owner]
         return build_state(result, answers, fields, graph, documents, allow_output_overrides) if values.nil?
         raise InvalidRoute, 'Signer values must be a map' unless values.is_a?(Hash)
@@ -53,11 +54,14 @@ module Branching
         visible[field['uuid']] = areas.map { |area| copy_data(area) } unless areas.empty?
       end
 
-      if allow_output_overrides && graph.fetch('nodes').values.any? { |node| node['type'] == 'choice' && node.key?('output_overrides') }
+      if allow_output_overrides && graph.fetch('nodes').values.any? { |node|
+        node['type'] == 'choice' && node.key?('output_overrides')
+      }
         output = OutputPages.call(graph: graph, fields: fields, documents: documents, answers: answers)
         unless output['pages'] == result['pages'] && output['pending_field'] == result['pending_field']
           raise InvalidRoute, 'The output page route does not match signer state'
         end
+
         result = result.merge('output_pages' => output.fetch('output_pages'))
       end
 

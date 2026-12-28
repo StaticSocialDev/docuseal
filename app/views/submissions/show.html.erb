@@ -12,13 +12,15 @@
 <% with_signature_id_reason = configs.find { |e| e.key == AccountConfig::WITH_SIGNATURE_ID_REASON_KEY }&.value != false %>
 <% with_signature_id_completed_at = configs.find { |e| e.key == AccountConfig::WITH_SIGNATURE_ID_COMPLETED_AT_KEY }&.value == true %>
 <% is_generating = @submission.variables_schema.present? && @submission.template_schema.to_a.any? { |item| item['dynamic'] && @submission.schema_documents.none? { |e| e.uuid == item['attachment_uuid'] } } %>
-<% branch_page_url = lambda do |document_uuid, index|
-     if local_assigns[:is_preview]
-       submissions_preview_branch_page_path(@submission.slug, document_uuid:, page: index, sig: params[:sig].presence)
-     else
-       submission_branch_page_path(@submission, document_uuid:, page: index)
-     end
-   end if @branch_state %>
+<% if @branch_state %>
+  <% branch_page_url = lambda do |document_uuid, index|
+       if local_assigns[:is_preview]
+         submissions_preview_branch_page_path(@submission.slug, document_uuid:, page: index, sig: params[:sig].presence)
+       else
+         submission_branch_page_path(@submission, document_uuid:, page: index)
+       end
+     end %>
+<% end %>
 <div style="max-width: 1600px" class="mx-auto pl-4">
   <% unless native_tab == 'recipients' %>
     <div class="flex justify-between items-center pr-4 sticky top-0 md:relative z-10 bg-base-100 <%= 'py-1.5' unless turbo_native_app? %>">

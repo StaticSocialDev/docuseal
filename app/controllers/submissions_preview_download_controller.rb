@@ -4,6 +4,7 @@ require_relative '../../lib/branching/staff_result'
 
 class SubmissionsPreviewDownloadController < ApplicationController
   include BranchSharedPreviewAccess
+
   skip_before_action :authenticate_user!
   skip_authorization_check
 
@@ -46,9 +47,12 @@ class SubmissionsPreviewDownloadController < ApplicationController
     response.headers['Cache-Control'] = 'private, no-store'
     combined = params[:combined] == 'true'
     Branching::StaffResult.call(@submission, combined:,
-                                authorize: ->(submission) { authorize_branch_shared_download!(submission) }) do |_attachment, filename|
+                                             authorize: ->(submission) {
+                                               authorize_branch_shared_download!(submission)
+                                             }) do |_attachment, filename|
       grant = @submission.signed_id(expires_in: 5.minutes, purpose: :branch_shared_file)
-      render json: [submissions_preview_branch_result_path(@submission.slug, kind: combined ? 'combined' : 'document', grant:, filename:)]
+      render json: [submissions_preview_branch_result_path(@submission.slug, kind: combined ? 'combined' : 'document',
+                                                                             grant:, filename:)]
     end
   rescue Branching::InvalidRoute
     head :not_found

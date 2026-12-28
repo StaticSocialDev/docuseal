@@ -4,6 +4,7 @@ require_relative '../../lib/branching/visible_pages'
 
 class SubmitFormDownloadController < ApplicationController
   include BranchPartialAccess
+
   skip_before_action :authenticate_user!
   skip_authorization_check
 

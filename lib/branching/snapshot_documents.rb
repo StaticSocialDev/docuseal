@@ -36,7 +36,8 @@ module Branching
                     end
       originals = attachments.where(uuid: ids).preload(:blob, preview_images_attachments: :blob).lock.to_a
       by_id = originals.index_by(&:uuid)
-      raise InvalidRoute, 'A source document is missing or ambiguous' unless originals.size == ids.size && by_id.size == ids.size
+      raise InvalidRoute,
+            'A source document is missing or ambiguous' unless originals.size == ids.size && by_id.size == ids.size
 
       counts = originals.to_h do |document|
         count = document.image? ? 1 : document.metadata.dig('pdf', 'number_of_pages')
@@ -59,15 +60,18 @@ module Branching
       new_fields = fields.deep_dup
       new_fields.each do |field|
         Array(field['areas']).each do |area|
-          raise InvalidRoute, 'A field refers to an unknown document' unless area.is_a?(Hash) && replacements.key?(area['attachment_uuid'])
+          raise InvalidRoute,
+                'A field refers to an unknown document' unless area.is_a?(Hash) && replacements.key?(area['attachment_uuid'])
 
           area['attachment_uuid'] = replacements.fetch(area['attachment_uuid'])
         end
       end
       new_graph = Remap.document_ids(submission.template_page_branching, replacements)
 
-      submission.update_columns(template_schema: new_schema, template_fields: new_fields, template_page_branching: new_graph)
-      submission.assign_attributes(template_schema: new_schema, template_fields: new_fields, template_page_branching: new_graph)
+      submission.update_columns(template_schema: new_schema, template_fields: new_fields,
+                                template_page_branching: new_graph)
+      submission.assign_attributes(template_schema: new_schema, template_fields: new_fields,
+                                   template_page_branching: new_graph)
       if allow_output_overrides
         PdfPreflight.call(submission, allow_output_overrides: true)
       else

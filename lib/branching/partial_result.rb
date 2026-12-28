@@ -44,6 +44,7 @@ module Branching
                   unless results.one? && results.first.metadata['original_uuid'] == ResultPdf.output_uuid(submission)
                     raise InvalidRoute, 'The selected result is unavailable'
                   end
+
                   attachment = results.first
                   attachment.download
                 else
@@ -71,7 +72,9 @@ module Branching
           latest = submission.submitters.where.not(completed_at: nil).order(:completed_at, :id).last
           next false unless state['pages'] == snapshot[:pages] && latest&.id == snapshot[:latest]&.id
           next false unless state.fetch('output_pages', state['pages']) == snapshot[:output_pages]
-          if !attachment && SourceDocuments.call(submission).map { |document| [document.id, document.uuid, document.blob_id] } != snapshot[:source_keys]
+          if !attachment && SourceDocuments.call(submission).map { |document|
+            [document.id, document.uuid, document.blob_id]
+          } != snapshot[:source_keys]
             next false
           end
           if attachment && !ActiveStorage::Attachment.exists?(id: attachment.id)

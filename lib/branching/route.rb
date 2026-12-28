@@ -209,7 +209,9 @@ module Branching
         else
           field = field_index.fetch(node['field_uuid'])
           needed = field.fetch('options').map { |option| [field['uuid'], option['uuid']] }
-          raise InvalidRoute, 'Anchor is not on every preceding path' unless needed.all? { |item| available.include?(item) }
+          raise InvalidRoute, 'Anchor is not on every preceding path' unless needed.all? { |item|
+            available.include?(item)
+          }
         end
 
         edges[id].each do |target|

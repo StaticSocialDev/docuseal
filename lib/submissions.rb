@@ -266,7 +266,9 @@ module Submissions
 
       # Viewers in already-completed groups have not necessarily been sent an
       # invitation at creation. Include them with the next signer group.
-      return pending.filter_map { |signer, order| signer if order == next_order || (signer.viewer? && order < next_order) }
+      return pending.filter_map { |signer, order|
+        signer if order == next_order || (signer.viewer? && order < next_order)
+      }
     end
 
     min_order = template_submitters.map.with_index { |s, i| s['order'] || i }.min

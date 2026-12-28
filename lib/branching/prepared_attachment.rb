@@ -7,6 +7,7 @@ module Branching
   # only the unattached blob created for this attempt; never mask the failure.
   module PreparedAttachment
     METADATA_KEY = 'branch_preparation_id'
+
     module_function
 
     def publish(work, token, key:, no_touch: false)
@@ -29,6 +30,7 @@ module Branching
     def discard_unattached(attachment, preparation_id)
       blob = attachment&.blob
       return unless preparation_id.present? && blob&.persisted?
+
       marker = blob.metadata[METADATA_KEY] || blob.metadata[METADATA_KEY.to_sym]
       return unless marker == preparation_id
       return if ActiveStorage::Attachment.exists?(blob_id: blob.id)

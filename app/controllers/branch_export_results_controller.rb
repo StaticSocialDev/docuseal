@@ -34,7 +34,8 @@ class BranchExportResultsController < ApplicationController
 
       response.headers['Cache-Control'] = 'private, no-store'
       response.headers['X-Content-Type-Options'] = 'nosniff'
-      send_data attachment.download, type: 'application/pdf', disposition: 'attachment', filename: attachment.blob.filename.to_s
+      send_data attachment.download, type: 'application/pdf', disposition: 'attachment',
+                                     filename: attachment.blob.filename.to_s
     end
   rescue Branching::InvalidRoute
     head :not_found

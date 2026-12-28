@@ -166,16 +166,18 @@ module Api
       end
 
       @submitter = Branching::RouteLock.with_submitter(@submitter.id, after_validation: finalize,
-                                                        allow_field_config_changes: true) do |signer, submission|
+                                                                      allow_field_config_changes: true) do |signer, submission|
         signer.association(:submission).target = submission
         authorize!(:update, signer)
         raise Branching::InvalidRoute, 'Recipient has already declined' if signer.declined_at?
-        raise Branching::InvalidRoute, 'Request fields changed; retry the update' unless submission.template_fields == source_fields
+        raise Branching::InvalidRoute,
+              'Request fields changed; retry the update' unless submission.template_fields == source_fields
         if normalized[:completed] && !Submitters::AuthorizedForForm.pass_submitters_order?(signer)
           raise Branching::InvalidRoute, 'The previous signer must complete first'
         end
 
-        Submissions::CreateFromSubmitters.maybe_set_template_fields(submission, [normalized], default_submitter_uuid: signer.uuid)
+        Submissions::CreateFromSubmitters.maybe_set_template_fields(submission, [normalized],
+                                                                    default_submitter_uuid: signer.uuid)
         assign_submitter_attrs(signer, normalized, branch_completion: true)
         Submissions::NormalizeParamUtils.save_default_value_attachments!(attachments, [signer])
         signer.save!
@@ -192,17 +194,20 @@ module Api
       if @submitter.completed_at?
         begin
           job_id = ProcessSubmitterCompletionJob.perform_async('submitter_id' => @submitter.id, 'is_last' => is_last,
-                                                              'branch_completion_work_id' => completion_work_id)
+                                                               'branch_completion_work_id' => completion_work_id)
           raise 'Completion job was not queued' if job_id.blank?
         rescue StandardError => e
           Rails.logger.error("Branch completion work #{completion_work_id} could not be queued: #{e.class}")
-          raise Submitters::SubmitValues::CompletionPending, 'Your signature was saved, but processing may be delayed. Please contact the sender.'
+          raise Submitters::SubmitValues::CompletionPending,
+                'Your signature was saved, but processing may be delayed. Please contact the sender.'
         end
       elsif normalized[:send_email] || normalized[:send_sms]
         Submitters.send_signature_requests([@submitter])
       end
       SearchEntries.enqueue_reindex(@submitter)
-      Submitter.where(id: cleaned_signer_ids - [@submitter.id]).find_each { |signer| SearchEntries.enqueue_reindex(signer) }
+      Submitter.where(id: cleaned_signer_ids - [@submitter.id]).find_each { |signer|
+        SearchEntries.enqueue_reindex(signer)
+      }
       render json: Submitters::SerializeForApi.call(@submitter, with_template: false, with_urls: true,
                                                                 with_events: false, params:)
     rescue Submitters::SubmitValues::CompletionPending => e

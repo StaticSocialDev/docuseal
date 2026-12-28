@@ -9,6 +9,7 @@ module Branching
   # the template callback can preserve the pre-conversion request snapshots.
   module ConvertCheckboxGroup
     StaleTemplate = Class.new(StandardError)
+
     module_function
 
     def revision(template)
@@ -22,9 +23,12 @@ module Branching
       unless draft.is_a?(Hash) && draft['nodes'].is_a?(Hash) && draft.key?('entry')
         raise InvalidRoute, 'The branching draft is invalid'
       end
+
       ids = [field_id, *option_ids] if option_ids.is_a?(Array)
       unless ids && selections.is_a?(Array) && ids.size == selections.size + 1 &&
-             ids.all? { |id| id.is_a?(String) && id.match?(/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i) }
+             ids.all? { |id|
+               id.is_a?(String) && id.match?(/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i)
+             }
         raise InvalidRoute, 'Invalid proposed field IDs'
       end
 

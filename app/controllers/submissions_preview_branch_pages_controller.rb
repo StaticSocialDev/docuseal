@@ -5,6 +5,7 @@ require_relative '../../lib/branching/page_preview'
 
 class SubmissionsPreviewBranchPagesController < ApplicationController
   include BranchSharedPreviewAccess
+
   skip_before_action :authenticate_user!
   skip_authorization_check
 

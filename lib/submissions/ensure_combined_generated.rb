@@ -41,13 +41,15 @@ module Submissions
       temporary = lambda do |claim|
         Branching::CompletionClaim.with_temporary(
           claim, key:, timeout: CHECK_COMPLETE_TIMEOUT, interval: CHECK_EVENT_INTERVAL,
-          on_complete: -> { find_attachment(submitter, with_audit:) },
-          on_wait: -> { with_audit ? wait_for_complete_or_fail(submitter) : wait_for_complete_or_fail(submitter, with_audit: false) },
-          finished_error: GenerationFailed, timeout_error: WaitForCompleteTimeout,
-          on_finished: lambda {
-            artifact_claim = BranchArtifactClaim.create_or_find_by!(submitter_id: submitter.id, kind: artifact_name(with_audit))
-            temporary.call(artifact_claim)
-          }
+                 on_complete: -> { find_attachment(submitter, with_audit:) },
+                 on_wait: -> {
+                   with_audit ? wait_for_complete_or_fail(submitter) : wait_for_complete_or_fail(submitter, with_audit: false)
+                 },
+                 finished_error: GenerationFailed, timeout_error: WaitForCompleteTimeout,
+                 on_finished: lambda {
+                   artifact_claim = BranchArtifactClaim.create_or_find_by!(submitter_id: submitter.id, kind: artifact_name(with_audit))
+                   temporary.call(artifact_claim)
+                 }
         ) do |token|
           generate(submitter, with_audit:, claim:, processing_token: token)
         end
@@ -82,7 +84,8 @@ module Submissions
             LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
           end
           result = Branching::PreparedAttachment.publish(claim, processing_token, key:) do |preparation_id|
-            Submissions::GenerateCombinedAttachment.call(submitter, with_audit:, defer_attachment: true, preparation_id:)
+            Submissions::GenerateCombinedAttachment.call(submitter, with_audit:, defer_attachment: true,
+                                                                    preparation_id:)
           end
         else
           LockEvent.create!(key:, event_name:)
@@ -138,7 +141,8 @@ module Submissions
             LockEvent.where(key: [artifact_name(with_audit), submitter.id].join(':')).order(:id).last
           end
 
-        raise GenerationFailed, 'Combined document generation failed in another worker' if last_event.event_name == 'fail'
+        raise GenerationFailed,
+              'Combined document generation failed in another worker' if last_event.event_name == 'fail'
         if last_event.event_name == 'complete'
           break ApplicationRecord.uncached do
             find_attachment(submitter, with_audit:)

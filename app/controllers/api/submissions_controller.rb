@@ -26,7 +26,9 @@ module Api
                    .preload(:created_by_user, :submitters, combined_document_attachment: :blob,
                                                            audit_trail_attachment: :blob)
       )
-      if params[:include].to_s.include?('fields') && submissions.any? { |submission| !submission.template_page_branching.nil? }
+      if params[:include].to_s.include?('fields') && submissions.any? { |submission|
+        !submission.template_page_branching.nil?
+      }
         response.headers['Cache-Control'] = 'private, no-store'
       end
 
@@ -45,7 +47,9 @@ module Api
         submissions.each do |submission|
           next if submission.template_page_branching.nil? || !submission.completed_at?
 
-          last_signer = submission.submitters.select(&:completed_at?).max_by { |signer| [signer.completed_at, signer.id] }
+          last_signer = submission.submitters.select(&:completed_at?).max_by { |signer|
+            [signer.completed_at, signer.id]
+          }
           Submissions::EnsureCombinedGenerated.call(last_signer) if last_signer
         end
       end
@@ -125,8 +129,8 @@ module Api
             begin
               work = BranchCompletionWork.find_by!(submitter:)
               job_id = ProcessSubmitterCompletionJob.perform_async('submitter_id' => submitter.id,
-                                                                  'is_last' => work.is_last,
-                                                                  'branch_completion_work_id' => work.id)
+                                                                   'is_last' => work.is_last,
+                                                                   'branch_completion_work_id' => work.id)
               raise 'Completion job was not queued' if job_id.blank?
             rescue StandardError => e
               Rails.logger.error("Branch completion for submitter #{submitter.id} could not be queued: #{e.class}")
@@ -299,7 +303,8 @@ module Api
 
         branch_prepare = if template.page_branching
                            lambda do |submission|
-                             Submissions::NormalizeParamUtils.save_default_value_attachments!(attachments, submission.submitters)
+                             Submissions::NormalizeParamUtils.save_default_value_attachments!(attachments,
+                                                                                              submission.submitters)
                              submission.submitters.select(&:completed_at?).each do |submitter|
                                Submitters::SubmitValues.maybe_invite_via_field(submitter, request)
                                SubmissionEvents.create_with_tracking_data(submitter, 'api_complete_form', request)

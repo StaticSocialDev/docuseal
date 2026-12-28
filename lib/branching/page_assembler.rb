@@ -11,6 +11,7 @@ module Branching
     MARKUP_ANNOTATIONS = %i[Text FreeText Line Square Circle Polygon PolyLine Highlight Underline
                             Squiggly StrikeOut Stamp Ink Caret Popup].freeze
     LINK_KEYS = %i[Type Subtype Rect Border C F H A Dest P BS QuadPoints NM M Contents StructParent AP AS].freeze
+
     module_function
 
     def call(documents:, pages:, preserve_forms: false)
@@ -47,7 +48,8 @@ module Branching
         annotations = page[:Annots]
         if annotations
           supported = annotations.respond_to?(:each_with_index) && annotations.each_with_index.all? do |annotation, annotation_index|
-            if supported_annotation?(annotation, preserve_forms:, document:, selected_pages: selected_pages.fetch(document))
+            if supported_annotation?(annotation, preserve_forms:, document:,
+                                                 selected_pages: selected_pages.fetch(document))
               true
             else
               all_pages[document] ||= document.pages.map { |item| [item.oid, item.gen] }.to_set
@@ -179,9 +181,11 @@ module Branching
       action = annotation[:A]
       destination = annotation[:Dest]
       return false if action && destination
+
       if action
         return false unless action.respond_to?(:value) && action.value.is_a?(Hash) && action[:S] == :GoTo &&
                             (action.value.keys - %i[Type S D]).empty?
+
         destination = action[:D]
       end
       internal_destination?(destination, document, all_pages) &&
@@ -239,6 +243,5 @@ module Branching
       form[:Fields] = children
     end
     private_class_method :restore_single_source_field_names!
-
   end
 end

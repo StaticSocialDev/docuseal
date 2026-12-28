@@ -119,7 +119,8 @@ module Submitters
     end
 
     def build_documents_array(submitter, expires_at: nil)
-      return build_branch_documents_array(submitter, expires_at:) unless submitter.submission.template_page_branching.nil?
+      return build_branch_documents_array(submitter,
+                                          expires_at:) unless submitter.submission.template_page_branching.nil?
 
       submitter.documents.map do |attachment|
         {

@@ -65,7 +65,8 @@ class SubmittersController < ApplicationController
       raise Branching::InvalidRoute, 'Recipient can no longer be updated' unless editable
 
       preferences = Submitters.normalize_preferences(signer.account, current_user, params)
-      signer.preferences['email_message_uuid'] = preferences['email_message_uuid'] if preferences.key?('email_message_uuid')
+      signer.preferences['email_message_uuid'] =
+        preferences['email_message_uuid'] if preferences.key?('email_message_uuid')
       assign_submitter_attrs(signer, submitter_params)
       signer.save!
       signer

@@ -15,6 +15,7 @@ module Branching
   # contains no hidden data; the branching creation guard remains in place.
   module PdfPreflight
     MAX_RESOLUTIONS = 512
+
     module_function
 
     def call(submission, allow_output_overrides: false)

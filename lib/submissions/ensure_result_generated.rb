@@ -37,8 +37,8 @@ module Submissions
       key = ['result_attachments', submitter.id].join(':')
       Branching::CompletionClaim.with_temporary(
         work, key:, timeout: CHECK_COMPLETE_TIMEOUT, interval: CHECK_EVENT_INTERVAL,
-        on_complete: -> { submitter.documents.reload }, on_wait: -> { wait_for_complete_or_fail(submitter) },
-        finished_error: GenerationFailed, timeout_error: WaitForCompleteTimeout
+              on_complete: -> { submitter.documents.reload }, on_wait: -> { wait_for_complete_or_fail(submitter) },
+              finished_error: GenerationFailed, timeout_error: WaitForCompleteTimeout
       ) do |token|
         generate(submitter, completion_work: work, processing_token: token)
       end
@@ -68,7 +68,8 @@ module Submissions
           Branching::CompletionClaim.with_lock(completion_work, processing_token) do
             LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
           end
-          attachment = Branching::PreparedAttachment.publish(completion_work, processing_token, key:, no_touch: true) do |preparation_id|
+          attachment = Branching::PreparedAttachment.publish(completion_work, processing_token, key:,
+                                                                                                no_touch: true) do |preparation_id|
             GenerateResultAttachments.prepare_branch_result(submitter, preparation_id:)
           end
           documents = [attachment]

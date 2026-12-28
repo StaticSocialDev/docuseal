@@ -24,7 +24,8 @@ module Branching
                   else raise Unsupported, 'Unsupported branch claim'
                   end
       id = work.id
-      raise Unsupported, 'Branch claim ID is outside the supported lock range' unless id.is_a?(Integer) && id.positive? && id <= MAX_ID
+      raise Unsupported,
+            'Branch claim ID is outside the supported lock range' unless id.is_a?(Integer) && id.positive? && id <= MAX_ID
 
       [namespace, id]
     end

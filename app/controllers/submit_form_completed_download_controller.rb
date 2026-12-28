@@ -4,6 +4,7 @@ require_relative '../../lib/branching/staff_result'
 
 class SubmitFormCompletedDownloadController < ApplicationController
   include BranchCompletedResultAccess
+
   skip_before_action :authenticate_user!
   skip_authorization_check
 
@@ -59,9 +60,12 @@ class SubmitFormCompletedDownloadController < ApplicationController
     slug = @submitter.slug
     token = params[:sig].presence || '-'
     Branching::StaffResult.call(@submitter.submission, combined:,
-                                authorize: ->(submission) { authorize_branch_completed_result!(submission, slug:, token:) }) do |_attachment, filename|
+                                                       authorize: ->(submission) {
+                                                         authorize_branch_completed_result!(submission, slug:, token:)
+                                                       }) do |_attachment, filename|
       grant = @submitter.signed_id(expires_in: FILES_TTL, purpose: :branch_completed_file)
-      render json: [submit_form_branch_completed_result_path(slug, kind: combined ? 'combined' : 'document', token:, grant:, filename:)]
+      render json: [submit_form_branch_completed_result_path(slug, kind: combined ? 'combined' : 'document', token:,
+                                                                   grant:, filename:)]
     end
   rescue Branching::InvalidRoute
     head :not_found

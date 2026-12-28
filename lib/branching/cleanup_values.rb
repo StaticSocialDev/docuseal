@@ -9,6 +9,7 @@ module Branching
   module CleanupValues
     ATTACHMENT_FIELD_TYPES = %w[image signature initials stamp payment kba file].freeze
     RETAINED_ATTACHMENT_NAME = 'branch_retained_attachments'
+
     module_function
 
     def call(submission, state)

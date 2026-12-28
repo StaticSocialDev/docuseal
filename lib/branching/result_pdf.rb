@@ -9,6 +9,7 @@ module Branching
   # Branches remain guarded until output, audit and all access paths are tested.
   module ResultPdf
     KEY = '__branching_result__'
+
     module_function
 
     def prepare(submitter, flatten:, incremental:)
@@ -30,9 +31,10 @@ module Branching
 
               documents = Submissions::GenerateResultAttachments.build_pdfs_index(
                 submission, flatten:, incremental:, source_only: true,
-                allowed_document_uuids: source_ids
+                            allowed_document_uuids: source_ids
               )
               raise InvalidRoute, 'A source document is unavailable' unless documents.size == source_ids.size
+
               OutputPdf.prepare(documents:, pages:, output_pages:).first
             end
       raise InvalidRoute, 'Previous selected-path page count changed' unless pdf.pages.size == pages.size

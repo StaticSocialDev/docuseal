@@ -14,6 +14,7 @@ module Branching
                    AccountConfig::ROTATE_INCREMENTAL_PDF_KEY, AccountConfig::WITH_FILE_LINKS_KEY,
                    AccountConfig::WITH_SIGNATURE_ID_REASON_KEY, AccountConfig::WITH_SIGNATURE_ID_COMPLETED_AT_KEY,
                    AccountConfig::DOWNLOAD_LINKS_EXPIRE_KEY].freeze
+
     module_function
 
     def call(submission, authorize:)
@@ -77,14 +78,16 @@ module Branching
               unless documents.one? && documents.first.metadata['original_uuid'] == ResultPdf.output_uuid(submission)
                 raise InvalidRoute, 'The selected signed result is unavailable'
               end
+
               HexaPDF::Document.new(io: StringIO.new(documents.first.download))
             else
               ids = snapshot[:source_ids]
               documents = Submissions::GenerateResultAttachments.build_pdfs_index(
                 submission, flatten:, incremental: config[AccountConfig::ROTATE_INCREMENTAL_PDF_KEY] == true,
-                source_only: true, allowed_document_uuids: ids
+                            source_only: true, allowed_document_uuids: ids
               )
               raise InvalidRoute, 'A source document is unavailable' unless documents.size == ids.size
+
               OutputPdf.prepare(documents:, pages: snapshot[:pages], output_pages: snapshot[:output_pages],
                                 preserve_forms: !flatten).first
             end
@@ -96,12 +99,12 @@ module Branching
       snapshot[:signers].reject(&:completed_at?).each_with_index do |signer, index|
         Submissions::GenerateResultAttachments.fill_submitter_fields(
           signer, account, { ResultPdf::KEY => pdf }, branch_page_map: page_map, is_flatten: flatten,
-          with_headings: index.zero?, with_signature_id: config[AccountConfig::WITH_SIGNATURE_ID] == true,
-          with_submitter_timezone: config[AccountConfig::WITH_SUBMITTER_TIMEZONE_KEY] == true,
-          with_timestamp_seconds: config[AccountConfig::WITH_TIMESTAMP_SECONDS_KEY] == true,
-          with_signature_id_reason: config[AccountConfig::WITH_SIGNATURE_ID_REASON_KEY] != false,
-          with_signature_id_completed_at: config[AccountConfig::WITH_SIGNATURE_ID_COMPLETED_AT_KEY] == true,
-          with_file_links: file_links, file_links_expire_at: file_links ? Accounts.link_expires_at(account) : nil
+                                                      with_headings: index.zero?, with_signature_id: config[AccountConfig::WITH_SIGNATURE_ID] == true,
+                                                      with_submitter_timezone: config[AccountConfig::WITH_SUBMITTER_TIMEZONE_KEY] == true,
+                                                      with_timestamp_seconds: config[AccountConfig::WITH_TIMESTAMP_SECONDS_KEY] == true,
+                                                      with_signature_id_reason: config[AccountConfig::WITH_SIGNATURE_ID_REASON_KEY] != false,
+                                                      with_signature_id_completed_at: config[AccountConfig::WITH_SIGNATURE_ID_COMPLETED_AT_KEY] == true,
+                                                      with_file_links: file_links, file_links_expire_at: file_links ? Accounts.link_expires_at(account) : nil
         )
       end
       output = StringIO.new

@@ -15,7 +15,8 @@ class ProcessSubmitterCompletionJob
     submitter = Submitter.find(params['submitter_id'])
     submission = submitter.submission
     completion_work = if params['branch_completion_work_id']
-                        BranchCompletionWork.find_by!(id: params['branch_completion_work_id'], submitter_id: submitter.id)
+                        BranchCompletionWork.find_by!(id: params['branch_completion_work_id'],
+                                                      submitter_id: submitter.id)
                       end
     if !submission.template_page_branching.nil? && !completion_work
       raise ArgumentError, 'Branched completion requires its work record'
@@ -23,6 +24,7 @@ class ProcessSubmitterCompletionJob
     if completion_work && params['is_last'] != completion_work.is_last
       raise ArgumentError, 'Completion work does not match the signer completion'
     end
+
     if completion_work&.finished_at?
       ensure_finished_artifacts!(submitter, submission, completion_work)
       return
@@ -174,7 +176,8 @@ class ProcessSubmitterCompletionJob
       selected_result && (!completion_work.is_last || audit&.blob.present?)
 
     sha256 = results.first.metadata['sha256']
-    raise MissingCompletionArtifact, 'Finished completion is missing its result checksum' unless sha256.is_a?(String) && sha256.present?
+    raise MissingCompletionArtifact,
+          'Finished completion is missing its result checksum' unless sha256.is_a?(String) && sha256.present?
 
     verify_finished_blob!(results.first.blob, expected_sha256: sha256)
     verify_finished_blob!(audit.blob) if completion_work.is_last

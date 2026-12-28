@@ -8,6 +8,7 @@ module Branching
   module RecoverInterruptedCompletions
     MINIMUM_AGE = 2.minutes
     BATCH_SIZE = 100
+
     module_function
 
     def call(now: Time.current, after_id: 0)
@@ -16,11 +17,12 @@ module Branching
         ENV['BRANCH_RECOVERY_SESSION_MODE_CONFIRMED'] == 'true'
       raise WorkerSession::Unsupported, 'Worker sessions require PostgreSQL' unless
         ActiveRecord::Base.connection.adapter_name == 'PostgreSQL'
-      raise ArgumentError, 'Recovery cursor must be a nonnegative integer' unless after_id.is_a?(Integer) && after_id >= 0
+      raise ArgumentError,
+            'Recovery cursor must be a nonnegative integer' unless after_id.is_a?(Integer) && after_id >= 0
 
       cutoff = now - MINIMUM_AGE
       candidates = BranchCompletionWork.where(worker_protocol: WorkerSession::PROTOCOL,
-                                               side_effects_started_at: nil, finished_at: nil)
+                                              side_effects_started_at: nil, finished_at: nil)
                                        .where.not(processing_token: nil)
                                        .where.not(worker_backend_pid: nil)
                                        .where('processing_started_at <= ?', cutoff)

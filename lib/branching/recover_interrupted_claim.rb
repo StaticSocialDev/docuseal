@@ -14,7 +14,8 @@ module Branching
       namespace, id = WorkerSession.lock_key(work)
       work.class.transaction do
         connection = work.class.connection
-        raise WorkerSession::Unsupported, 'Worker session requires PostgreSQL' unless connection.adapter_name == 'PostgreSQL'
+        raise WorkerSession::Unsupported,
+              'Worker session requires PostgreSQL' unless connection.adapter_name == 'PostgreSQL'
 
         current_pid = connection.select_value('SELECT pg_backend_pid()').to_i
         # PostgreSQL advisory locks are reentrant in the same session. Never

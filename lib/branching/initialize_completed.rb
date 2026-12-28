@@ -11,7 +11,9 @@ module Branching
     def call(submission)
       raise InvalidRoute, 'A creation transaction is required' unless Submission.connection.transaction_open?
 
-      signers = submission.submitters.reload.select(&:completed_at?).sort_by { |signer| [signer.completed_at, signer.id] }
+      signers = submission.submitters.reload.select(&:completed_at?).sort_by { |signer|
+        [signer.completed_at, signer.id]
+      }
       return if signers.empty?
 
       signers.each do |signer|

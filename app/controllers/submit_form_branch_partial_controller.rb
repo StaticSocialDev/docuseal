@@ -14,7 +14,9 @@ class SubmitFormBranchPartialController < ApplicationController
     response.headers['X-Content-Type-Options'] = 'nosniff'
     signer = Submitter.find_by!(slug: params[:submit_form_slug])
     Branching::PartialResult.call(signer.submission, signer_id: signer.id, slug: signer.slug,
-                                  authorize: ->(submission, current) { authorize_branch_partial!(submission, current, grant: params[:grant]) }) do |bytes, attachments|
+                                                     authorize: ->(submission, current) {
+                                                       authorize_branch_partial!(submission, current, grant: params[:grant])
+                                                     }) do |bytes, attachments|
       Array(attachments).each { |attachment| authorize_branch_attachment!(attachment) }
       send_data bytes, type: 'application/pdf', disposition: 'attachment', filename: params[:filename]
     end

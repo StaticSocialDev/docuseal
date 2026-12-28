@@ -147,7 +147,8 @@ module Submissions
     # signer. The result coordinator checks ownership before saving it.
     def prepare_branch_result(submitter, preparation_id: nil)
       submission = submitter.submission
-      raise ArgumentError, 'A branched result is required' if submission.template_page_branching.nil? || detached_signature?(submitter)
+      raise ArgumentError,
+            'A branched result is required' if submission.template_page_branching.nil? || detached_signature?(submitter)
 
       pdfs_index = generate_pdfs(submitter)
       account = submitter.account
@@ -184,7 +185,7 @@ module Submissions
       has_previous = nil
       pdfs_index = if submitter.submission.template_page_branching.nil?
                      build_pdfs_index(submitter.submission, submitter:, flatten: is_flatten,
-                                                                         incremental: is_rotate_incremental)
+                                                            incremental: is_rotate_incremental)
                    else
                      pdfs, page_map, has_previous = Branching::ResultPdf.prepare(submitter, flatten: is_flatten,
                                                                                             incremental: is_rotate_incremental)

@@ -6,6 +6,7 @@ module Branching
   module RecoverUnstartedCompletions
     RETRY_AFTER = 1.minute
     BATCH_SIZE = 100
+
     module_function
 
     def call(now: Time.current, after_id: nil)

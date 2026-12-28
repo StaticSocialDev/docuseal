@@ -42,7 +42,8 @@ module Api
         authorize!(:read, submission)
         raise Branching::InvalidRoute, 'The completed document is unavailable' unless submission.completed_at?
       end
-      Branching::StaffResult.call(@submission, combined: false, authorize: authorize_completed) do |attachment, _filename|
+      Branching::StaffResult.call(@submission, combined: false,
+                                               authorize: authorize_completed) do |attachment, _filename|
         expires_at = Accounts.link_expires_at(current_account)
         render json: { id: @submission.id, documents: [
           { name: FilenameUtils.basename(attachment.blob[:filename]),
@@ -60,7 +61,8 @@ module Api
         raise Branching::InvalidRoute, 'No pages are available' if state['pages'].empty?
 
         expires_at = Accounts.link_expires_at(current_account)
-        token = ApplicationRecord.signed_id_verifier.generate([@submission.id, 'branch_preview', expires_at&.to_i].compact)
+        token = ApplicationRecord.signed_id_verifier.generate([@submission.id, 'branch_preview',
+                                                               expires_at&.to_i].compact)
         name = "#{@submission.name.presence || @submission.template&.name.presence || 'Document'}.pdf".tr('/', '-')
         url = Rails.application.routes.url_helpers.api_branch_preview_document_url(
           signed_uuid: token, filename: name, **Docuseal.default_url_options

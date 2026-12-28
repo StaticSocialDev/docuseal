@@ -51,7 +51,8 @@ RSpec.describe Branching::PageAssembler do
     page = doc.pages[0]
     shared = "q\n0 0 10 10 re f\nQ\n"
     doc.pages[1].contents = shared
-    page.resources[:XObject] = { Shared: doc.add({ Type: :XObject, Subtype: :Form, BBox: [0, 0, 10, 10] }, stream: shared) }
+    page.resources[:XObject] =
+      { Shared: doc.add({ Type: :XObject, Subtype: :Form, BBox: [0, 0, 10, 10] }, stream: shared) }
     page.contents = 'q /Shared Do Q'
     page[:Metadata] = doc.add({ Type: :Metadata, Subtype: :XML }, stream: '<fictional/>')
     page[:PieceInfo] = { Fictional: { Private: 'selected-page data' } }
@@ -75,7 +76,7 @@ RSpec.describe Branching::PageAssembler do
     doc = document([100, 110])
     page = doc.pages[0]
     page[:Annots] = [doc.add({ Type: :Annot, Subtype: :Link, Rect: [0, 0, 20, 20], P: page,
-                              A: { S: :URI, URI: 'https://example.invalid/fictional' } })]
+                               A: { S: :URI, URI: 'https://example.invalid/fictional' } })]
 
     result = described_class.call(documents: { 'a' => doc }, pages: [source('a', 0)])
     link = result.pages[0][:Annots].first
@@ -125,7 +126,8 @@ RSpec.describe Branching::PageAssembler do
     doc = document([100, 110, 120])
     first, _, third = doc.pages.to_a
     first[:Annots] = [doc.add({ Type: :Annot, Subtype: :Link, Rect: [0, 0, 20, 20], Dest: [third, :Fit] })]
-    third[:Annots] = [doc.add({ Type: :Annot, Subtype: :Link, Rect: [0, 0, 20, 20], A: { S: :GoTo, D: [first, :Fit] } })]
+    third[:Annots] =
+      [doc.add({ Type: :Annot, Subtype: :Link, Rect: [0, 0, 20, 20], A: { S: :GoTo, D: [first, :Fit] } })]
 
     result = described_class.call(documents: { 'a' => doc }, pages: [source('a', 2), source('a', 0)])
     pages = result.pages.to_a
@@ -157,7 +159,7 @@ RSpec.describe Branching::PageAssembler do
     appearance = doc.add({ Type: :XObject, Subtype: :Form, BBox: [0, 0, 20, 20], Resources: {} },
                          stream: 'q 0 0 20 20 re S Q')
     doc.pages[0][:Annots] = [doc.add({ Type: :Annot, Subtype: :Link, Rect: [0, 0, 20, 20],
-                                      Dest: [doc.pages[1], :Fit], AP: { N: appearance } })]
+                                       Dest: [doc.pages[1], :Fit], AP: { N: appearance } })]
 
     result = described_class.call(documents: { 'a' => doc }, pages: [source('a', 0)])
     link = result.pages[0][:Annots].first
@@ -170,8 +172,8 @@ RSpec.describe Branching::PageAssembler do
   it 'rejects links with additional actions' do
     doc = document([100])
     doc.pages[0][:Annots] = [doc.add({ Type: :Annot, Subtype: :Link, Rect: [0, 0, 20, 20],
-                                     A: { S: :URI, URI: 'https://example.invalid/',
-                                          Next: { S: :JavaScript, JS: 'fictional' } } })]
+                                       A: { S: :URI, URI: 'https://example.invalid/',
+                                            Next: { S: :JavaScript, JS: 'fictional' } } })]
 
     expect { described_class.call(documents: { 'a' => doc }, pages: [source('a', 0)]) }
       .to raise_error(Branching::InvalidRoute, /unsupported annotations/)

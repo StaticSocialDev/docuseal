@@ -10,10 +10,12 @@ module Branching
   # claims that may have sent notifications are never automatically released.
   module PeriodicRecovery
     INTERVAL = 30
+
     module_function
 
     def run
       raise 'Branch completion recovery is not enabled' unless ENV['BRANCH_COMPLETION_RECOVERY_ENABLED'] == 'true'
+
       interrupted = ENV['BRANCH_INTERRUPTED_RECOVERY_ENABLED'] == 'true'
       if interrupted
         raise WorkerSession::Unsupported, 'Experimental worker sessions are disabled' unless WorkerSession.enabled?

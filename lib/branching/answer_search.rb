@@ -10,6 +10,7 @@ module Branching
   # returning its ID: unfinished requests can retain previous-path answers.
   module AnswerSearch
     FULLTEXT_BATCH_SIZE = 50
+
     module_function
 
     def submission_ids(scope, keyword)
@@ -103,7 +104,9 @@ module Branching
         next if text.blank?
 
         clean = text.tr('\\', ' ')
-        hyphens = (clean.scan(/\b[^\s]*?\d-[^\s]+?\b/) + clean.scan(/\b[^\s]+-\d[^\s]*?\b/)).uniq.map { |word| word.delete("'") }
+        hyphens = (clean.scan(/\b[^\s]*?\d-[^\s]+?\b/) + clean.scan(/\b[^\s]+-\d[^\s]*?\b/)).uniq.map { |word|
+          word.delete("'")
+        }
         { id: signer.id, submission_id: submission.id, text:, hyphens: }
       end
     rescue InvalidRoute

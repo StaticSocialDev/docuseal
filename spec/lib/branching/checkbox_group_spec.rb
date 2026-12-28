@@ -15,7 +15,7 @@ RSpec.describe Branching::CheckboxGroup do
   def checkbox(id, y)
     { 'uuid' => id, 'submitter_uuid' => 'customer', 'name' => id, 'type' => 'checkbox', 'required' => false,
       'preferences' => {}, 'areas' => [{ 'attachment_uuid' => 'document', 'page' => 0,
-                                        'x' => 0.1, 'y' => y, 'w' => 0.02, 'h' => 0.02 }] }
+                                         'x' => 0.1, 'y' => y, 'w' => 0.02, 'h' => 0.02 }] }
   end
 
   def convert(**overrides)

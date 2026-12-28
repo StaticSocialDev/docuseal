@@ -27,7 +27,8 @@ module Branching
                          results.first
                        end
                      end
-        raise InvalidRoute, 'The selected result is unavailable' unless attachment && attachment.blob.content_type == 'application/pdf'
+        raise InvalidRoute,
+              'The selected result is unavailable' unless attachment && attachment.blob.content_type == 'application/pdf'
 
         completed = submission.with_lock do
           authorize.call(submission)
@@ -35,7 +36,8 @@ module Branching
           latest = submission.submitters.where.not(completed_at: nil).order(:completed_at, :id).last
           next false if latest&.id != signer.id
 
-          raise InvalidRoute, 'The selected result is unavailable' unless ActiveStorage::Attachment.exists?(id: attachment.id)
+          raise InvalidRoute,
+                'The selected result is unavailable' unless ActiveStorage::Attachment.exists?(id: attachment.id)
 
           signer.association(:submission).target = submission
           format = AccountConfig.find_or_initialize_by(account_id: signer.account_id,

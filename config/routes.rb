@@ -26,7 +26,7 @@ Rails.application.routes.draw do
   namespace :api, defaults: { format: :json } do
     resource :user, only: %i[show]
     get 'branch_preview/:signed_uuid/:filename', to: 'branch_preview_documents#show', as: :branch_preview_document,
-                                               constraints: { filename: /[^\/]+/ }, format: false
+                                                 constraints: { filename: /[^\/]+/ }, format: false
     resources :submitters, only: %i[index show update]
     resources :submissions, only: %i[index show create update destroy] do
       resources :documents, only: %i[index], controller: 'submission_documents'
@@ -71,7 +71,7 @@ Rails.application.routes.draw do
     get 'branch_pages/:document_uuid/:page', to: 'submission_branch_pages#show', as: :branch_page
     get 'branch_audit', to: 'submission_branch_audit#show', as: :branch_audit
     get 'branch_result/:kind/:filename', to: 'submission_branch_result#show', as: :branch_result,
-                                        constraints: { kind: /document|combined/, filename: /[^\/]+/ }, format: false
+                                         constraints: { kind: /document|combined/, filename: /[^\/]+/ }, format: false
     resources :unarchive, only: %i[create], controller: 'submissions_unarchive'
     resources :events, only: %i[index], controller: 'submission_events'
     resources :download, only: %i[index], controller: 'submissions_download'
@@ -162,7 +162,7 @@ Rails.application.routes.draw do
     get 'branch_partial/:grant/:filename', to: 'submit_form_branch_partial#show', as: :branch_partial,
                                            constraints: { filename: /[^\/]+/ }, format: false
     get 'branch_completed_result/:kind/:token/:grant/:filename', to: 'submit_form_branch_completed_result#show',
-        as: :branch_completed_result, constraints: { kind: /document|combined/, filename: /[^\/]+/ }, format: false
+                                                                 as: :branch_completed_result, constraints: { kind: /document|combined/, filename: /[^\/]+/ }, format: false
     resources :values, only: %i[index], controller: 'submit_form_values'
     resources :download, only: %i[index], controller: 'submit_form_download'
     resources :documents, only: %i[index], controller: 'submit_form_completed_download'

@@ -10,6 +10,7 @@ module Branching
   # same submission-row lock before branching can be enabled for signing.
   module RouteLock
     FIELD_CONFIG_KEYS = %w[default_value readonly required preferences validation].freeze
+
     module_function
 
     def with_submitter(submitter_id, edited_field_ids: [], after_validation: nil, allow_field_config_changes: false)
@@ -30,7 +31,8 @@ module Branching
           raise InvalidRoute, 'A completed signer has no locked route'
         end
 
-        frozen_data = [submission.template_page_branching, submission.template_schema, submission.template_fields].deep_dup
+        frozen_data = [submission.template_page_branching, submission.template_schema,
+                       submission.template_fields].deep_dup
         result = yield(submitter, submission)
         raise InvalidRoute, 'Save all changes before checking the route' if submitter.changed? || submission.changed?
 
@@ -81,7 +83,9 @@ module Branching
       end.uniq
       signers = submission.submitters.to_a
       if override_submitter
-        raise InvalidRoute, 'Signer does not belong to the request' unless signers.any? { |item| item.id == override_submitter.id }
+        raise InvalidRoute, 'Signer does not belong to the request' unless signers.any? { |item|
+          item.id == override_submitter.id
+        }
 
         signers.map! { |item| item.id == override_submitter.id ? override_submitter : item }
       end

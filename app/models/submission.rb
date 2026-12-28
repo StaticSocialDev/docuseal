@@ -188,6 +188,7 @@ class Submission < ApplicationRecord
              @branching_source_revision == Branching::ConvertCheckboxGroup.revision(current_template)
         raise Branching::InvalidRoute, 'The template changed; retry the request'
       end
+
       return
     end
     return if current_template.page_branching.nil?

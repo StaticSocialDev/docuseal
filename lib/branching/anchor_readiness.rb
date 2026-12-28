@@ -10,6 +10,7 @@ module Branching
   # inside the same transaction and before any invitation is sent.
   module AnchorReadiness
     MAX_RESOLUTIONS = 512
+
     module_function
 
     def call(submission)
@@ -21,7 +22,7 @@ module Branching
         [document.uuid, document.image? ? 1 : document.metadata.dig('pdf', 'number_of_pages')]
       end
       route = Route.new(submission.template_page_branching, fields:, documents: counts,
-                        allow_output_overrides: MatchedOutputs.enabled?(submission))
+                                                            allow_output_overrides: MatchedOutputs.enabled?(submission))
       fields_by_id = fields.index_by { |field| field['uuid'] }
       signers_by_role = submission.submitters.to_a.group_by(&:uuid)
       # A pre-completed recipient means the route must already be fixed, even
@@ -45,9 +46,12 @@ module Branching
 
         signer = signers.first
         raise InvalidRoute, 'Signer answers must be a map' unless signer.values.is_a?(Hash)
-        unless field['options'].all? { |option| option['value'].is_a?(String) && !option['value'].match?(/\A[[:space:]]*\z/) }
+        unless field['options'].all? { |option|
+          option['value'].is_a?(String) && !option['value'].match?(/\A[[:space:]]*\z/)
+        }
           raise InvalidRoute, 'Branching options need explicit labels'
         end
+
         editable = !signer.viewer? && field['readonly'] != true
         available_now = !submission.submitters_order_preserved? || Submitters.current_submitter_order?(signer)
         values = signer.values.merge(fixed_defaults[signer])
@@ -73,10 +77,12 @@ module Branching
         end
 
         unless editable
-          raise InvalidRoute, 'A branching question is view-only or read-only; assign an editable signer or prefill its answer'
+          raise InvalidRoute,
+                'A branching question is view-only or read-only; assign an editable signer or prefill its answer'
         end
         unless available_now
-          raise InvalidRoute, 'A branching question belongs to a later signer; put its signer first or prefill its answer'
+          raise InvalidRoute,
+                'A branching question belongs to a later signer; put its signer first or prefill its answer'
         end
 
         field['options'].each { |option| pending << answers.merge(field_id => option.fetch('uuid')) }

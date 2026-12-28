@@ -12,7 +12,7 @@ module Branching
       Submission.transaction do
         current = Submission.lock.find(submission.id)
         next { audit: nil, combined: nil } unless current.completed_at? && current.branching_locked_route &&
-                                                   !current.template_page_branching.nil?
+                                                  !current.template_page_branching.nil?
 
         state, = StaffView.call(current)
         next { audit: nil, combined: nil } if state['pending_field']

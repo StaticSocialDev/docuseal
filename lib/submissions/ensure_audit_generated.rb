@@ -42,9 +42,9 @@ module Submissions
       key = [KEY_PREFIX, submission.id].join(':')
       Branching::CompletionClaim.with_temporary(
         work, key:, timeout: CHECK_COMPLETE_TIMEOUT, interval: CHECK_EVENT_INTERVAL,
-        on_complete: -> { ActiveStorage::Attachment.find_by(record: submission, name: 'audit_trail') },
-        on_wait: -> { wait_for_complete_or_fail(submission) },
-        finished_error: GenerationFailed, timeout_error: WaitForCompleteTimeout
+              on_complete: -> { ActiveStorage::Attachment.find_by(record: submission, name: 'audit_trail') },
+              on_wait: -> { wait_for_complete_or_fail(submission) },
+              finished_error: GenerationFailed, timeout_error: WaitForCompleteTimeout
       ) do |token|
         generate(submission, completion_work: work, processing_token: token)
       end

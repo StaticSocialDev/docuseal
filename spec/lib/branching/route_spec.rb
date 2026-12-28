@@ -111,9 +111,11 @@ RSpec.describe Branching::Route do
   end
 
   it 'requires single-choice anchors to appear on every path reaching the decision' do
-    fields[1]['areas'] = [{ 'attachment_uuid' => 'questionnaire', 'page' => 1, 'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }]
+    fields[1]['areas'] =
+      [{ 'attachment_uuid' => 'questionnaire', 'page' => 1, 'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }]
     expect { build_route }.to raise_error(Branching::InvalidRoute, /preceding path/)
-    fields[1]['areas'] << { 'attachment_uuid' => 'questionnaire', 'page' => 2, 'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }
+    fields[1]['areas'] << { 'attachment_uuid' => 'questionnaire', 'page' => 2, 'x' => 0.1, 'y' => 0.1, 'w' => 0.1,
+                            'h' => 0.1 }
     expect(build_route.resolve('type' => 'entity')['pending_field']).to eq('signature_type')
     graph['nodes']['type_choice']['field_uuid'] = 'qualifications'
     expect { build_route }.to raise_error(Branching::InvalidRoute, /single-choice/)
@@ -121,7 +123,7 @@ RSpec.describe Branching::Route do
 
   it 'rejects missing or zero-sized option areas on the anchor page' do
     fields[0]['areas'] = [{ 'attachment_uuid' => 'questionnaire', 'page' => 0,
-                           'option_uuid' => 'individual', 'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }]
+                            'option_uuid' => 'individual', 'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }]
     expect { build_route }.to raise_error(Branching::InvalidRoute, /preceding path/)
     fields[0]['areas'] << { 'attachment_uuid' => 'questionnaire', 'page' => 0,
                             'option_uuid' => 'entity', 'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0 }

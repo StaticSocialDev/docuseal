@@ -16,7 +16,7 @@ module Api
       response.headers['Cache-Control'] = 'private, no-store'
       id, purpose, expiry = ApplicationRecord.signed_id_verifier.verified(params[:signed_uuid])
       raise Branching::InvalidRoute, 'Invalid preview link' unless id.is_a?(Integer) && purpose == 'branch_preview' &&
-                                                                    (expiry.nil? || expiry.is_a?(Integer))
+                                                                   (expiry.nil? || expiry.is_a?(Integer))
       raise Branching::InvalidRoute, 'Preview is unavailable' if DetectBrowserDevice.search_bot?(request.user_agent)
 
       submission = Submission.find(id)

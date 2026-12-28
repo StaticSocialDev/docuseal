@@ -16,7 +16,9 @@ module Branching
       fields_by_id = fields.index_by { |field| field['uuid'] }
       signers = submission.submitters.to_a
       if override_submitter
-        raise InvalidRoute, 'Signer does not belong to the request' unless signers.any? { |signer| signer.id == override_submitter.id }
+        raise InvalidRoute, 'Signer does not belong to the request' unless signers.any? { |signer|
+          signer.id == override_submitter.id
+        }
 
         signers.map! { |signer| signer.id == override_submitter.id ? override_submitter : signer }
       end

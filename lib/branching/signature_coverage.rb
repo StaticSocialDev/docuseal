@@ -21,11 +21,13 @@ module Branching
             field['required'].present? && field['readonly'].blank? && Array(field['areas']).any?
         end
         next if signatures.empty?
+
         active_areas = signatures.flat_map { |field| Array(field['areas']) }.select do |area|
           area.is_a?(Hash) && selected.include?([area['attachment_uuid'], area['page']])
         end
         unless active_areas.all? { |area| valid_geometry?(area) }
-          raise InvalidRoute, "A required signature has invalid page placement for #{role['name'].presence || 'a signer'}"
+          raise InvalidRoute,
+                "A required signature has invalid page placement for #{role['name'].presence || 'a signer'}"
         end
       end
       true

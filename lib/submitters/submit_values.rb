@@ -78,7 +78,8 @@ module Submitters
         end
         completion_work_id = BranchCompletionWork.create!(submitter: locked_submitter, is_last:).id
       end
-      current = Branching::RouteLock.with_submitter(submitter.id, edited_field_ids:, after_validation: finalize) do |locked_submitter, submission|
+      current = Branching::RouteLock.with_submitter(submitter.id, edited_field_ids:,
+                                                                  after_validation: finalize) do |locked_submitter, submission|
         locked_submitter.association(:submission).target = submission
         authorize_branched_update!(locked_submitter, request)
         anchor_ids = submission.template_page_branching.fetch('nodes').values.filter_map do |node|
@@ -117,7 +118,7 @@ module Submitters
       if current.completed_at?
         begin
           job_id = ProcessSubmitterCompletionJob.perform_async('submitter_id' => current.id, 'is_last' => is_last,
-                                                              'branch_completion_work_id' => completion_work_id)
+                                                               'branch_completion_work_id' => completion_work_id)
           raise 'Completion job was not queued' if job_id.blank?
         rescue StandardError => e
           Rails.logger.error("Branch completion work #{completion_work_id} enqueue failed: #{e.class}") if post_commit_error
@@ -188,6 +189,7 @@ module Submitters
       if branch_state && branch_state['pending_field']
         raise Branching::InvalidRoute, 'Choose the complete document route before signing'
       end
+
       submitter.values = merge_default_values(submitter, branch_state:)
 
       required_field_uuids_acc = Set.new
@@ -205,13 +207,15 @@ module Submitters
 
       if formula_values.present?
         submitter.values = submitter.values.merge(formula_values)
-        submitter.values = maybe_remove_condition_values(submitter, condition_values: condition_values.call, required_field_uuids_acc:)
+        submitter.values = maybe_remove_condition_values(submitter, condition_values: condition_values.call,
+                                                                    required_field_uuids_acc:)
       end
 
       submitter.values = replace_current_date_placeholders(submitter)
 
       if !submitter.submission.template_page_branching.nil?
-        selected_values = Branching::VisibleValues.call(submitter.submission, branch_state, override_submitter: submitter)
+        selected_values = Branching::VisibleValues.call(submitter.submission, branch_state,
+                                                        override_submitter: submitter)
         Branching::VisiblePages.assert_documents_match!(submitter.submission, branch_state, selected_values)
         state = Branching::RouteLock.state_for(submitter.submission, override_submitter: submitter)
         raise Branching::InvalidRoute, 'Choose the complete document route before signing' if state['pending_field']
@@ -251,10 +255,11 @@ module Submitters
         next unless anchor_ids.include?(field['uuid']) && field['submitter_uuid'] == submitter.uuid
         next if field['default_value'].blank?
 
-        values[field['uuid']] = template_default_value_for_submitter(field['default_value'], submitter, field:, with_time: true)
+        values[field['uuid']] =
+          template_default_value_for_submitter(field['default_value'], submitter, field:, with_time: true)
       end
       Branching::RouteLock.state_for(submission, override_submitter: submitter,
-                                                override_values: defaults.compact_blank.merge(submitter.values))
+                                                 override_values: defaults.compact_blank.merge(submitter.values))
     end
 
     # Native conditional cleanup runs at each signature. Keep answers on
@@ -286,7 +291,8 @@ module Submitters
         raise RequiredFieldError, field['uuid'] unless attachment && attachment.blob.byte_size.positive?
 
         begin
-          image = ImageUtils.load_vips(attachment.blob.download, content_type: attachment.blob.content_type, autorot: true)
+          image = ImageUtils.load_vips(attachment.blob.download, content_type: attachment.blob.content_type,
+                                                                 autorot: true)
           image.avg # Force decoding now, before the signature is committed.
         rescue ImageUtils::UnsupportedFormat, Vips::Error
           raise RequiredFieldError, field['uuid']
@@ -497,7 +503,8 @@ module Submitters
                                 field:)
     end
 
-    def maybe_remove_condition_values(submitter, formula_values: {}, required_field_uuids_acc: nil, condition_values: nil)
+    def maybe_remove_condition_values(submitter, formula_values: {}, required_field_uuids_acc: nil,
+                                      condition_values: nil)
       submission = submitter.submission
 
       submitters_values = if condition_values

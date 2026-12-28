@@ -4,6 +4,7 @@ module Branching
   # Serialize attachment publication with branched signing and cleanup.
   module ActiveSignerUpload
     Unavailable = Class.new(StandardError)
+
     module_function
 
     def with_signer(submitter, current_user:, request:)
