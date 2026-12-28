@@ -36,29 +36,50 @@ module Api
     end
 
     def show
+      expose_branching_revision(@template)
       render json: Templates::SerializeForApi.call(@template)
     end
 
     def update
-      if (folder_name = params[:folder_name] || params.dig(:template, :folder_name))
-        @template.folder = TemplateFolders.find_or_create_by_name(current_user, folder_name)
-      end
+      attributes = template_params
+      roles = params[:roles].presence || params.dig(:template, :roles).presence
+      structural_update = attributes.key?(:fields) || attributes.key?(:submitters) || roles.present?
+      was_branched = !@template.page_branching.nil?
+      conflict = false
 
-      Array.wrap(params[:roles].presence || params.dig(:template, :roles).presence).each_with_index do |role, index|
-        if (item = @template.submitters[index])
-          item['name'] = role
-        else
-          @template.submitters << { 'name' => role, 'uuid' => SecureRandom.uuid }
+      Template.transaction do
+        @template.lock!
+        if structural_update && (was_branched || !@template.page_branching.nil?) &&
+           request.headers['X-Branching-Revision'] != Branching::ConvertCheckboxGroup.revision(@template)
+          conflict = true
+          next
         end
+
+        if (folder_name = params[:folder_name] || params.dig(:template, :folder_name))
+          @template.folder = TemplateFolders.find_or_create_by_name(current_user, folder_name)
+        end
+
+        Array.wrap(roles).each_with_index do |role, index|
+          if (item = @template.submitters[index])
+            item['name'] = role
+          else
+            @template.submitters << { 'name' => role, 'uuid' => SecureRandom.uuid }
+          end
+        end
+
+        archived = params.key?(:archived) ? params[:archived] : params.dig(:template, :archived)
+
+        if archived.in?([true, false]) && current_ability.can?(:destroy, @template)
+          @template.archived_at = archived == true ? Time.current : nil
+        end
+
+        @template.update!(attributes)
       end
 
-      archived = params.key?(:archived) ? params[:archived] : params.dig(:template, :archived)
-
-      if archived.in?([true, false]) && current_ability.can?(:destroy, @template)
-        @template.archived_at = archived == true ? Time.current : nil
+      if conflict
+        return render json: { error: 'The template changed or a branching revision is required; reload before saving.' },
+                      status: :conflict
       end
-
-      @template.update!(template_params)
 
       SearchEntries.enqueue_reindex(@template) if @template.saved_change_to_name?
 
@@ -68,6 +89,7 @@ module Api
         WebhookUrls.enqueue_events(@template, 'template.archived')
       end
 
+      expose_branching_revision(@template)
       render json: @template.as_json(only: %i[id updated_at])
     end
 
@@ -84,6 +106,11 @@ module Api
     end
 
     private
+
+    def expose_branching_revision(template)
+      response.set_header('X-Branching-Revision', Branching::ConvertCheckboxGroup.revision(template))
+      response.set_header('Access-Control-Expose-Headers', 'X-Branching-Revision')
+    end
 
     def validate_fields_size
       return if !Docuseal.multitenant? || request.content_length.to_i <= MAX_FIELDS_SIZE

@@ -15,7 +15,7 @@ aws_s3:
   <% end %>
   public: <%= ENV['ACTIVE_STORAGE_PUBLIC'] == 'true' %>
   upload:
-    cache_control: 'public, max-age=31536000'
+    cache_control: '<%= ENV['ACTIVE_STORAGE_PUBLIC'] == 'true' ? 'public, max-age=31536000' : 'private, no-store' %>'
 
 google:
   service: GCS
@@ -23,7 +23,7 @@ google:
   project: <%= ENV['GCS_PROJECT'] %>
   bucket: <%= ENV['GCS_BUCKET'] %>
   public: <%= ENV['ACTIVE_STORAGE_PUBLIC'] == 'true' %>
-  cache_control: "public, max-age=31536000"
+  cache_control: '<%= ENV['ACTIVE_STORAGE_PUBLIC'] == 'true' ? 'public, max-age=31536000' : 'private, no-store' %>'
 
 azure:
   service: AzureBlob

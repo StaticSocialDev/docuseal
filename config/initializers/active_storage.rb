@@ -64,7 +64,8 @@ ActiveStorage::LogSubscriber.detach_from(:active_storage) if Rails.env.productio
 
 Rails.configuration.to_prepare do
   ActiveStorage::DiskController.after_action(only: :show) do
-    response.set_header('cache-control', 'public, max-age=31536000')
+    cache_control = ENV['ACTIVE_STORAGE_PUBLIC'] == 'true' ? 'public, max-age=31536000' : 'private, no-store'
+    response.set_header('cache-control', cache_control)
   end
 
   LoadActiveStorageConfigs.call

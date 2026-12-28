@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../branching/result_pdf'
+
 module Submissions
   module GenerateResultAttachments
     FONT_SIZE = 11
@@ -85,6 +87,10 @@ module Submissions
     def call(submitter)
       return generate_detached_signature_attachments(submitter) if detached_signature?(submitter)
 
+      unless submitter.submission.template_page_branching.nil?
+        return Submissions::EnsureResultGenerated.call(submitter)
+      end
+
       pdfs_index = generate_pdfs(submitter)
 
       account = submitter.account
@@ -137,6 +143,20 @@ module Submissions
       end
     end
 
+    # Build and upload a selected-path result without attaching it to the
+    # signer. The result coordinator checks ownership before saving it.
+    def prepare_branch_result(submitter, preparation_id: nil)
+      submission = submitter.submission
+      raise ArgumentError, 'A branched result is required' if submission.template_page_branching.nil? || detached_signature?(submitter)
+
+      pdfs_index = generate_pdfs(submitter)
+      account = submitter.account
+      build_pdf_attachment(pdf: pdfs_index.fetch(Branching::ResultPdf::KEY), submitter:,
+                           pkcs: Accounts.load_signing_pkcs(account), tsa_url: Accounts.load_timeserver_url(account),
+                           uuid: Branching::ResultPdf.output_uuid(submission),
+                           name: submission.name || submission.template&.name || 'Document', preparation_id:)
+    end
+
     def generate_pdfs(submitter)
       configs = submitter.account.account_configs.where(key: [AccountConfig::FLATTEN_RESULT_PDF_KEY,
                                                               AccountConfig::WITH_SIGNATURE_ID,
@@ -160,8 +180,16 @@ module Submissions
 
       file_links_expire_at = Accounts.link_expires_at(submitter.account) if with_file_links
 
-      pdfs_index = build_pdfs_index(submitter.submission, submitter:, flatten: is_flatten,
-                                                          incremental: is_rotate_incremental)
+      page_map = nil
+      has_previous = nil
+      pdfs_index = if submitter.submission.template_page_branching.nil?
+                     build_pdfs_index(submitter.submission, submitter:, flatten: is_flatten,
+                                                                         incremental: is_rotate_incremental)
+                   else
+                     pdfs, page_map, has_previous = Branching::ResultPdf.prepare(submitter, flatten: is_flatten,
+                                                                                            incremental: is_rotate_incremental)
+                     pdfs
+                   end
 
       if with_signature_id || submitter.account.testing?
         pdfs_index.each_value do |pdf|
@@ -204,6 +232,8 @@ module Submissions
       end
 
       fill_submitter_fields(submitter, submitter.account, pdfs_index, with_signature_id:, is_flatten:,
+                                                                      branch_page_map: page_map,
+                                                                      with_headings: has_previous.nil? ? nil : !has_previous,
                                                                       with_submitter_timezone:,
                                                                       with_file_links:,
                                                                       with_timestamp_seconds:,
@@ -216,6 +246,7 @@ module Submissions
                               with_submitter_timezone: false, with_signature_id_reason: true,
                               with_timestamp_seconds: false, with_signature_id_completed_at: false,
                               with_file_links: nil,
+                              branch_page_map: nil,
                               file_links_expire_at: Accounts.link_expires_at(account))
       cell_layouters = Hash.new do |hash, valign|
         hash[valign] = HexaPDF::Layout::TextLayouter.new(text_valign: valign.to_sym, text_align: :center)
@@ -236,7 +267,15 @@ module Submissions
         next if field['submitter_uuid'] != submitter.uuid && field['type'] != 'heading' &&
                 (field['type'] != 'strikethrough' || field['conditions'].present?)
 
-        field.fetch('areas', []).each do |area|
+        areas = field.fetch('areas', [])
+        if branch_page_map
+          areas = areas.flat_map do |area|
+            branch_page_map.fetch([area['attachment_uuid'], area['page']], []).map do |page|
+              area.merge('attachment_uuid' => Branching::ResultPdf::KEY, 'page' => page)
+            end
+          end
+        end
+        areas.each do |area|
           pdf = pdfs_index[area['attachment_uuid']]
 
           next if pdf.nil?
@@ -764,7 +803,7 @@ module Submissions
       pdfs_index
     end
 
-    def build_pdf_attachment(pdf:, submitter:, pkcs:, tsa_url:, uuid:, name:)
+    def build_pdf_attachment(pdf:, submitter:, pkcs:, tsa_url:, uuid:, name:, preparation_id: nil)
       io = StringIO.new
 
       pdf.trailer.info[:Creator] = info_creator
@@ -816,10 +855,14 @@ module Submissions
       end
 
       ActiveStorage::Attachment.new(
-        blob: ActiveStorage::Blob.create_and_upload!(io: io.tap(&:rewind), filename: "#{name}.pdf".tr('/', '-')),
+        blob: ActiveStorage::Blob.create_and_upload!(
+          io: io.tap(&:rewind), filename: "#{name}.pdf".tr('/', '-'),
+          metadata: preparation_id ? { 'branch_preparation_id' => preparation_id } : {}
+        ),
         metadata: { original_uuid: uuid,
                     analyzed: true,
-                    sha256: Base64.urlsafe_encode64(Digest::SHA256.digest(io.string)) },
+                    sha256: Base64.urlsafe_encode64(Digest::SHA256.digest(io.string)) }
+                    .merge(preparation_id ? { branch_preparation_id: preparation_id } : {}),
         name: 'documents',
         record: submitter
       )
@@ -849,15 +892,16 @@ module Submissions
       Digest::UUID.uuid_v5(Digest::UUID::OID_NAMESPACE, attachments.map(&:uuid).sort.join(':'))
     end
 
-    def build_pdfs_index(submission, submitter: nil, flatten: true, incremental: false)
-      latest_submitter = find_last_submitter(submission, submitter:)
+    def build_pdfs_index(submission, submitter: nil, flatten: true, incremental: false, source_only: false,
+                         allowed_document_uuids: nil)
+      latest_submitter = find_last_submitter(submission, submitter:) unless source_only
 
       documents   = Submissions::EnsureResultGenerated.call(latest_submitter) if latest_submitter
       documents ||= submission.schema_documents
 
       ActiveRecord::Associations::Preloader.new(records: documents, associations: [:blob]).call
 
-      attachment_uuids = Submissions.filtered_conditions_schema(submission).pluck('attachment_uuid')
+      attachment_uuids = allowed_document_uuids || Submissions.filtered_conditions_schema(submission).pluck('attachment_uuid')
       attachments_index = documents.index_by { |a| a.metadata['original_uuid'] || a.uuid }
 
       attachment_uuids.each_with_object({}) do |uuid, acc|

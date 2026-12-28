@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/visible_pages'
+
 class SubmitFormController < ApplicationController
   layout 'form'
 
@@ -17,6 +19,7 @@ class SubmitFormController < ApplicationController
 
   def show
     submission = @submitter.submission
+    response.headers['Cache-Control'] = 'private, no-store' unless submission.template_page_branching.nil?
 
     return render :email_2fa unless Submitters::AuthorizedForForm.pass_email_2fa?(@submitter, request)
 
@@ -32,7 +35,7 @@ class SubmitFormController < ApplicationController
 
     Submissions.preload_with_pages(submission)
 
-    @attachments_index = build_attachments_index(submission)
+    @attachments_index = build_attachments_index(submission) if submission.template_page_branching.nil?
 
     if current_user && current_user.email == @submitter.email
       @current_user_data = current_user.as_json(only: %i[first_name last_name], methods: %i[full_name])
@@ -42,12 +45,46 @@ class SubmitFormController < ApplicationController
       @prefill_initials = Submitters.build_prefill_attachment_data(@submitter, initials) if initials
     end
 
-    return unless @form_configs[:prefill_signature]
+    if @form_configs[:prefill_signature]
+      signature = UserConfigs.load_signature(current_user) ||
+                  Submitters::FindRememberedSignature.call(@submitter, params, cookies)
 
-    signature = UserConfigs.load_signature(current_user) ||
-                Submitters::FindRememberedSignature.call(@submitter, params, cookies)
+      @prefill_signature = Submitters.build_prefill_attachment_data(@submitter, signature) if signature
+    end
 
-    @prefill_signature = Submitters.build_prefill_attachment_data(@submitter, signature) if signature
+    return if submission.template_page_branching.nil?
+
+    submission.with_lock do
+      @submitter.reload
+      @submitter.association(:submission).target = submission
+      return head :not_found unless branch_signer_allowed?(@submitter)
+
+      @attachments_index = build_attachments_index(submission)
+      @branch_state = Branching::VisiblePages.call(@submitter)
+      @branch_values = Branching::VisibleValues.call(submission, @branch_state)
+      anchor_ids = submission.template_page_branching.fetch('nodes').values.filter_map do |node|
+        node['field_uuid'] if node['type'] == 'choice'
+      end
+      @branch_fields = Submissions.filtered_conditions_fields(@submitter, values: @branch_values).filter_map do |field|
+        field = field.merge('required' => true) if anchor_ids.include?(field['uuid'])
+        field = branch_client_conditions(field, @branch_state, @branch_values, submission.fields_uuid_index)
+        next field if field['areas'].blank?
+
+        areas = @branch_state['areas_by_field'][field['uuid']]
+        field.merge('areas' => areas) if areas.present?
+      end
+      page_order = @branch_state['pages'].each_with_index.to_h do |page, index|
+        [[page['attachment_uuid'], page['page']], index]
+      end
+      @branch_fields = @branch_fields.each_with_index.sort_by do |field, original_index|
+        positions = Array(field['areas']).filter_map { |area| page_order[[area['attachment_uuid'], area['page']]] }
+        [positions.min || page_order.size, original_index]
+      end.map(&:first)
+      @branch_anchor_ids = anchor_ids & @branch_fields.pluck('uuid')
+      render :show
+    end
+  rescue Branching::InvalidRoute
+    head :not_found
   end
 
   def update
@@ -79,14 +116,17 @@ class SubmitFormController < ApplicationController
       return render json: { error: I18n.t('form_is_view_only') }, status: :unprocessable_content
     end
 
-    Submitters::SubmitValues.call(@submitter, params, request)
+    updated_submitter = Submitters::SubmitValues.call(@submitter, params, request)
+    response.headers['X-Branch-Refresh'] = '1' if updated_submitter.branching_refresh
 
     head :ok
   rescue Submitters::SubmitValues::RequiredFieldError => e
     Rollbar.warning("Required field #{@submitter.id}: #{e.message}") if defined?(Rollbar)
 
     render json: { field_uuid: e.message }, status: :unprocessable_content
-  rescue Submitters::SubmitValues::ValidationError => e
+  rescue Submitters::SubmitValues::CompletionPending => e
+    render json: { error: e.message }, status: :internal_server_error
+  rescue Submitters::SubmitValues::ValidationError, Branching::InvalidRoute => e
     Rollbar.warning("Validation error #{@submitter.id}: #{e.message}") if defined?(Rollbar)
 
     render json: { error: e.message }, status: :unprocessable_content
@@ -111,6 +151,33 @@ class SubmitFormController < ApplicationController
   end
 
   private
+
+  # The browser cannot evaluate a condition against a field on an excluded
+  # page because that field and its answer are not sent to it. Replace only
+  # those conditions with the server's selected-path result, preserving ORs.
+  def branch_client_conditions(field, state, values, fields_index)
+    return field if field['conditions'].blank?
+
+    conditions = field['conditions'].map do |condition|
+      referenced = fields_index[condition['field_uuid']]
+      next condition unless referenced && referenced['areas'].present? &&
+                            !state['areas_by_field'].key?(referenced['uuid'])
+
+      condition.slice('operation').merge(
+        'action' => 'branch_constant',
+        'value' => Submitters::SubmitValues.check_field_condition(condition, values, fields_index)
+      )
+    end
+
+    field.merge('conditions' => conditions)
+  end
+
+  def branch_signer_allowed?(submitter)
+    !submitter.declined_at? && !submitter.completed_at? && !submitter.submission.archived_at? &&
+      !submitter.submission.completed_at? && !submitter.submission.expired? &&
+      !submitter.submission.template&.archived_at? && !submitter.account.archived_at? &&
+      Submitters::AuthorizedForForm.call(submitter, current_user, request, with_order: true)
+  end
 
   def maybe_render_not_found_for_search_bot
     return unless DetectBrowserDevice.search_bot?(request.user_agent)

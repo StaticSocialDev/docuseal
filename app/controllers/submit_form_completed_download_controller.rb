@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/staff_result'
+
 class SubmitFormCompletedDownloadController < ApplicationController
+  include BranchCompletedResultAccess
   skip_before_action :authenticate_user!
   skip_authorization_check
 
@@ -13,6 +16,7 @@ class SubmitFormCompletedDownloadController < ApplicationController
     signature_valid = @submitter&.slug == submitter_slug
 
     @submitter = Submitter.find_by!(slug: submitter_slug) unless signature_valid
+    return branch_index unless @submitter.submission.template_page_branching.nil?
 
     unless completed_submitter?(@submitter)
       Rollbar.error("Not completed: #{@submitter.id}") if defined?(Rollbar)
@@ -48,6 +52,20 @@ class SubmitFormCompletedDownloadController < ApplicationController
   end
 
   private
+
+  def branch_index
+    response.headers['Cache-Control'] = 'private, no-store'
+    combined = params[:combined] == 'true'
+    slug = @submitter.slug
+    token = params[:sig].presence || '-'
+    Branching::StaffResult.call(@submitter.submission, combined:,
+                                authorize: ->(submission) { authorize_branch_completed_result!(submission, slug:, token:) }) do |_attachment, filename|
+      grant = @submitter.signed_id(expires_in: FILES_TTL, purpose: :branch_completed_file)
+      render json: [submit_form_branch_completed_result_path(slug, kind: combined ? 'combined' : 'document', token:, grant:, filename:)]
+    end
+  rescue Branching::InvalidRoute
+    head :not_found
+  end
 
   def submitter_slug
     params[:submit_form_slug] || params[:submitter_slug]

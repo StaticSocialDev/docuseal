@@ -33,6 +33,7 @@ module Templates
       end
 
       removed_field_uuids = remap_fields(template, mapping)
+      template.page_branching = Branching::Remap.page_positions(template.page_branching, mapping)
 
       template.schema = new_schema
 

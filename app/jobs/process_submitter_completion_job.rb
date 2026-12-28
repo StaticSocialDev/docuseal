@@ -1,16 +1,73 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/completion_claim'
+
 class ProcessSubmitterCompletionJob
   include Sidekiq::Job
 
   BCC_LIMIT = 14
   TooManyBcc = Class.new(StandardError)
+  MissingCompletionArtifact = Class.new(StandardError)
+  CompletionAlreadyClaimed = Class.new(StandardError)
+  LostCompletionClaim = Class.new(StandardError)
 
   def perform(params = {})
     submitter = Submitter.find(params['submitter_id'])
     submission = submitter.submission
+    completion_work = if params['branch_completion_work_id']
+                        BranchCompletionWork.find_by!(id: params['branch_completion_work_id'], submitter_id: submitter.id)
+                      end
+    if !submission.template_page_branching.nil? && !completion_work
+      raise ArgumentError, 'Branched completion requires its work record'
+    end
+    if completion_work && params['is_last'] != completion_work.is_last
+      raise ArgumentError, 'Completion work does not match the signer completion'
+    end
+    if completion_work&.finished_at?
+      ensure_finished_artifacts!(submitter, submission, completion_work)
+      return
+    end
+    if completion_work && Branching::WorkerSession.enabled?
+      begin
+        return Branching::WorkerSession.with_owner(completion_work) do |backend_pid|
+          perform_completion(params, submitter, submission, completion_work, worker_backend_pid: backend_pid)
+        end
+      rescue Branching::WorkerSession::Busy
+        raise CompletionAlreadyClaimed, 'Completion is already being processed'
+      end
+    end
 
-    create_completed_submitter!(submitter)
+    perform_completion(params, submitter, submission, completion_work)
+  end
+
+  def perform_completion(params, submitter, submission, completion_work, worker_backend_pid: nil)
+    processing_token = nil
+    if completion_work
+      processing_token = if worker_backend_pid
+                           completion_work.claim_processing!(worker_backend_pid:)
+                         else
+                           completion_work.claim_processing!
+                         end
+      unless processing_token
+        completion_work.reload
+        if completion_work.finished_at?
+          ensure_finished_artifacts!(submitter, submission, completion_work)
+          return
+        end
+
+        raise CompletionAlreadyClaimed, 'Completion is already being processed or requires review'
+      end
+    end
+
+    if completion_work
+      # A worker that has lost ownership must not write even database-only
+      # bookkeeping while a replacement is processing the same completion.
+      Branching::CompletionClaim.with_lock(completion_work, processing_token) do
+        create_completed_submitter!(submitter)
+      end
+    else
+      create_completed_submitter!(submitter)
+    end
 
     is_last =
       if params.key?('is_last')
@@ -25,28 +82,118 @@ class ProcessSubmitterCompletionJob
           submitter.completed_at == submission.submitters.maximum(:completed_at)
       end
 
-    Submissions::EnsureResultGenerated.call(submitter)
+    if completion_work && !submission.template_page_branching.nil?
+      Submissions::EnsureResultGenerated.call(submitter, completion_work:, processing_token:)
+    else
+      Submissions::EnsureResultGenerated.call(submitter)
+    end
 
     if is_last
       if submission.account.account_configs.exists?(key: AccountConfig::COMBINE_PDF_RESULT_KEY, value: true)
-        Submissions::EnsureCombinedGenerated.call(submitter)
+        if completion_work && !submission.template_page_branching.nil?
+          Submissions::EnsureCombinedGenerated.call(submitter, completion_work:, processing_token:)
+        else
+          Submissions::EnsureCombinedGenerated.call(submitter)
+        end
       end
 
-      Submissions::EnsureAuditGenerated.call(submission)
+      if completion_work && !submission.template_page_branching.nil?
+        Submissions::EnsureAuditGenerated.call(submission, completion_work:, processing_token:)
+      else
+        Submissions::EnsureAuditGenerated.call(submission)
+      end
 
-      enqueue_completed_emails(submitter)
     end
 
-    create_completed_documents!(submitter)
+    if completion_work
+      # This is a database-only, repeatable bookkeeping step. Finish it before
+      # marking notification delivery ambiguous so a caught failure can retry.
+      BranchCompletionWork.transaction do
+        locked_work = BranchCompletionWork.lock.find(completion_work.id)
+        unless locked_work.processing_token == processing_token && locked_work.side_effects_started_at.nil? &&
+               locked_work.finished_at.nil?
+          raise LostCompletionClaim, 'Completion processing claim is no longer valid'
+        end
 
-    if !submission.completed_at && submission.submitters_order_preserved? && params['send_invitation_email'] != false &&
+        create_completed_documents!(submitter)
+        unless locked_work.begin_side_effects!(processing_token)
+          raise LostCompletionClaim, 'Completion processing claim is no longer valid'
+        end
+      end
+    end
+
+    follow_up_error = nil
+    attempt_follow_up = lambda do |&action|
+      action.call
+    rescue StandardError => e
+      # A branched completion is already committed and has crossed the
+      # notification boundary. Attempt independent follow-ups once, but keep
+      # the claim for review: the failing enqueue may have been accepted.
+      raise unless completion_work
+
+      follow_up_error ||= e
+      nil
+    end
+
+    attempt_follow_up.call { enqueue_completed_emails(submitter) } if is_last
+    create_completed_documents!(submitter) unless completion_work
+
+    send_invitation_email = completion_work ? completion_work.send_invitation_email? : params['send_invitation_email'] != false
+    if !submission.completed_at && submission.submitters_order_preserved? && send_invitation_email &&
        Submission.exists?(id: submission.id, completed_at: nil)
-      next_submitters = enqueue_next_submitter_request_notification(submitter)
+      next_submitters = attempt_follow_up.call { enqueue_next_submitter_request_notification(submitter) }
 
-      enqueue_next_submitter_viewer_notification(submission, next_submitters) unless is_last
+      # The viewer calculation depends on the successfully selected next group.
+      if !is_last && (next_submitters || !completion_work)
+        attempt_follow_up.call { enqueue_next_submitter_viewer_notification(submission, next_submitters) }
+      end
     end
 
-    enqueue_completed_webhooks(submitter, is_last:)
+    attempt_follow_up.call { enqueue_completed_webhooks(submitter, is_last:) }
+    raise follow_up_error if follow_up_error
+    if completion_work && !completion_work.finish_processing!(processing_token)
+      raise LostCompletionClaim, 'Completion processing claim is no longer valid'
+    end
+  rescue StandardError
+    if completion_work && processing_token
+      begin
+        completion_work.release_before_side_effects!(processing_token)
+      rescue StandardError => e
+        Rails.logger.error("Could not release branch completion work #{completion_work.id}: #{e.class}")
+      end
+    end
+    raise
+  end
+
+  def ensure_finished_artifacts!(submitter, submission, completion_work)
+    results = submitter.documents_attachments.includes(:blob).to_a
+    expected_uuid = "branching-#{submission.id}"
+    selected_result = results.one? && results.first.metadata['original_uuid'] == expected_uuid && results.first.blob.present?
+    audit = submission.audit_trail_attachment if completion_work.is_last
+    raise MissingCompletionArtifact, 'Finished completion is missing its selected result or audit attachment' unless
+      selected_result && (!completion_work.is_last || audit&.blob.present?)
+
+    sha256 = results.first.metadata['sha256']
+    raise MissingCompletionArtifact, 'Finished completion is missing its result checksum' unless sha256.is_a?(String) && sha256.present?
+
+    verify_finished_blob!(results.first.blob, expected_sha256: sha256)
+    verify_finished_blob!(audit.blob) if completion_work.is_last
+  end
+
+  def verify_finished_blob!(blob, expected_sha256: nil)
+    digest = Digest::SHA256.new if expected_sha256
+    bytes_read = 0
+    blob.download do |chunk|
+      bytes_read += chunk.bytesize
+      digest&.update(chunk)
+    end
+    valid_size = bytes_read.positive? && bytes_read == blob.byte_size
+    valid_digest = digest.nil? || Base64.urlsafe_encode64(digest.digest) == expected_sha256
+    return if valid_size && valid_digest
+
+    raise MissingCompletionArtifact, 'Finished completion has an unreadable or inconsistent artifact'
+  rescue ActiveStorage::FileNotFoundError
+    raise MissingCompletionArtifact, 'Finished completion has a missing stored artifact'
   end
 
   def create_completed_submitter!(submitter)

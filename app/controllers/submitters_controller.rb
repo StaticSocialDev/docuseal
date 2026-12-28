@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/route_lock'
+
 class SubmittersController < ApplicationController
   load_and_authorize_resource :submitter, only: %i[edit update]
 
@@ -29,6 +31,8 @@ class SubmittersController < ApplicationController
       params.delete(:body)
     end
 
+    return update_branched_submitter(submission) unless submission.template_page_branching.nil?
+
     submitter_preferences = Submitters.normalize_preferences(@submitter.account, current_user, params)
 
     if submitter_preferences.key?('email_message_uuid')
@@ -49,6 +53,32 @@ class SubmittersController < ApplicationController
   end
 
   private
+
+  # Use the same submission lock as signing. The initial controller check may
+  # have happened before this signer started or completed in another request.
+  def update_branched_submitter(submission)
+    @submitter = Branching::RouteLock.with_submitter(@submitter.id) do |signer, locked_submission|
+      @submitter = signer
+      authorize!(:update, signer)
+      # Another request may have started this signer since the initial check.
+      editable = SubmissionEvent.uncached { submitter_editable?(locked_submission) }
+      raise Branching::InvalidRoute, 'Recipient can no longer be updated' unless editable
+
+      preferences = Submitters.normalize_preferences(signer.account, current_user, params)
+      signer.preferences['email_message_uuid'] = preferences['email_message_uuid'] if preferences.key?('email_message_uuid')
+      assign_submitter_attrs(signer, submitter_params)
+      signer.save!
+      signer
+    end
+
+    maybe_resend_email_sms(@submitter, params)
+    SearchEntries.enqueue_reindex(@submitter)
+    redirect_back fallback_location: submission_path(submission), notice: I18n.t('changes_have_been_saved')
+  rescue Branching::InvalidRoute
+    redirect_back fallback_location: submission_path(submission), alert: I18n.t('submitter_cannot_be_updated')
+  rescue ActiveRecord::RecordInvalid
+    redirect_back fallback_location: submission_path(submission), alert: I18n.t('unable_to_save')
+  end
 
   def submitter_editable?(submission)
     !@submitter.submission_events.exists?(event_type: 'start_form') &&

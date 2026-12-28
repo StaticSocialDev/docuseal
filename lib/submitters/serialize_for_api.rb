@@ -30,15 +30,15 @@ module Submitters
 
       additional_attrs = {}
 
-      if params[:include].to_s.include?('fields')
-        additional_attrs['fields'] = SerializeForWebhook.build_fields_array(submitter, expires_at:)
-      end
+      with_fields = params[:include].to_s.include?('fields')
+      field_arrays = SerializeForWebhook.build_field_arrays(submitter, expires_at:) if with_fields || with_values
+      additional_attrs['fields'] = field_arrays.fetch(:fields) if with_fields
 
       if with_template
         additional_attrs['template'] = submitter.submission.template.as_json(only: %i[id name created_at updated_at])
       end
 
-      additional_attrs['values'] = SerializeForWebhook.build_values_array(submitter, expires_at:) if with_values
+      additional_attrs['values'] = field_arrays.fetch(:values) if with_values
 
       if with_documents
         additional_attrs['documents'] = SerializeForWebhook.build_documents_array(submitter, expires_at:)

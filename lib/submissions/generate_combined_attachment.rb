@@ -4,7 +4,14 @@ module Submissions
   module GenerateCombinedAttachment
     module_function
 
-    def call(submitter, with_audit: true)
+    def call(submitter, with_audit: true, defer_attachment: false, preparation_id: nil)
+      if defer_attachment && submitter.submission.template_page_branching.nil?
+        raise ArgumentError, 'Deferred combined preparation requires a branched submission'
+      end
+      if !defer_attachment && !submitter.submission.template_page_branching.nil?
+        return Submissions::EnsureCombinedGenerated.call(submitter, with_audit:)
+      end
+
       pdf = build_combined_pdf(submitter, with_audit:)
 
       submission = submitter.submission
@@ -35,13 +42,15 @@ module Submissions
         pdf.write(io, incremental: true, validate: true)
       end
 
-      ActiveStorage::Attachment.create!(
+      attachment = ActiveStorage::Attachment.new(
         blob: ActiveStorage::Blob.create_and_upload!(
-          io: io.tap(&:rewind), filename: "#{submission.name || submission.template&.name}.pdf".tr('/', '-')
+          io: io.tap(&:rewind), filename: "#{submission.name || submission.template&.name}.pdf".tr('/', '-'),
+          metadata: preparation_id ? { 'branch_preparation_id' => preparation_id } : {}
         ),
         name: with_audit ? 'combined_document' : 'merged_document',
         record: submission
       )
+      defer_attachment ? attachment : attachment.tap(&:save!)
     end
 
     def sign_pdf(io, pdf, sign_params)
@@ -69,17 +78,19 @@ module Submissions
         audit_trail.dispatch_message(:complete_objects)
       end
 
-      result = HexaPDF::Document.new
+      result = if submitter.submission.template_page_branching.nil?
+                 HexaPDF::Document.new.tap do |combined|
+                   submitter.submission.template_schema.each do |item|
+                     pdf = pdfs_index[item['attachment_uuid']]
+                     next unless pdf
 
-      submitter.submission.template_schema.each do |item|
-        pdf = pdfs_index[item['attachment_uuid']]
-
-        next unless pdf
-
-        pdf.dispatch_message(:complete_objects)
-
-        pdf.pages.each { |page| result.pages << result.import(page) }
-      end
+                     pdf.dispatch_message(:complete_objects)
+                     pdf.pages.each { |page| combined.pages << combined.import(page) }
+                   end
+                 end
+               else
+                 pdfs_index.fetch(Branching::ResultPdf::KEY)
+               end
 
       audit_trail&.pages&.each { |page| result.pages << result.import(page) }
 

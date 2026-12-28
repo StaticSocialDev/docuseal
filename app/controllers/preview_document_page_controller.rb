@@ -23,6 +23,7 @@ class PreviewDocumentPageController < ActionController::API
       end
 
     return head :not_found unless attachment
+    return head :not_found if attachment.record_type == 'Submission' && attachment.name == 'branching_source_documents'
 
     @template = attachment.record
 

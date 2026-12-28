@@ -31,6 +31,8 @@ safeRegisterElement('submission-form', class extends HTMLElement {
       inviteSubmitters: JSON.parse(this.dataset.inviteSubmitters),
       optionalInviteSubmitters: JSON.parse(this.dataset.optionalInviteSubmitters),
       schema: JSON.parse(this.dataset.schema),
+      branchAnchorIds: JSON.parse(this.dataset.branchAnchorIds || '[]'),
+      branchPending: this.dataset.branchPending || '',
       canSendEmail: this.dataset.canSendEmail === 'true',
       prefillSignature: this.dataset.prefillSignature ? JSON.parse(this.dataset.prefillSignature) : null,
       prefillInitials: this.dataset.prefillInitials ? JSON.parse(this.dataset.prefillInitials) : null,

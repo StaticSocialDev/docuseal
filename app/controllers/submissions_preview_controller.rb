@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/staff_view'
+require_relative '../../lib/branching/artifact_urls'
+
 class SubmissionsPreviewController < ApplicationController
+  include BranchSharedPreviewAccess
   around_action :with_browser_locale
   skip_before_action :authenticate_user!
   skip_authorization_check
@@ -22,7 +26,7 @@ class SubmissionsPreviewController < ApplicationController
       end
 
     @submission ||= Submission.find_by!(slug: params[:slug])
-
+    response.headers['Cache-Control'] = 'private, no-store' unless @submission.template_page_branching.nil?
     raise ActionController::RoutingError, I18n.t('not_found') if @submission.account.archived_at?
 
     if !@submission.completed_at? && !signature_valid &&
@@ -36,6 +40,8 @@ class SubmissionsPreviewController < ApplicationController
       return redirect_to submissions_preview_completed_path(@submission.slug)
     end
 
+    return show_branched unless @submission.template_page_branching.nil?
+
     @submission = Submissions.preload_with_pages(@submission)
 
     render 'submissions/show', layout: 'plain', locals: { is_preview: true }
@@ -43,7 +49,7 @@ class SubmissionsPreviewController < ApplicationController
 
   def completed
     @submission = Submission.find_by!(slug: params[:submissions_preview_slug])
-
+    response.headers['Cache-Control'] = 'private, no-store' unless @submission.template_page_branching.nil?
     raise ActionController::RoutingError, I18n.t('not_found') if @submission.account.archived_at?
 
     @template = @submission.template
@@ -52,6 +58,26 @@ class SubmissionsPreviewController < ApplicationController
   end
 
   private
+
+  def show_branched
+    response.headers['Cache-Control'] = 'private, no-store'
+    @submission.with_lock do
+      authorize_branch_shared_preview!(@submission, token: params[:sig])
+      @submission = Submissions.preload_with_pages(@submission)
+      @branch_state, @branch_values, @branch_pending_owner = Branching::StaffView.call(@submission)
+      @branch_fields = @submission.template_fields.filter_map do |field|
+        next field if field['areas'].blank?
+
+        areas = @branch_state['areas_by_field'][field['uuid']]
+        field.merge('areas' => areas.deep_dup) if areas
+      end
+      @branch_audit_url = Branching::ArtifactUrls.call(@submission, expires_at: 4.hours.from_now)[:audit]
+      @branch_audit_ready = @branch_audit_url.present?
+      render 'submissions/show', layout: 'plain', locals: { is_preview: true }
+    end
+  rescue Branching::InvalidRoute
+    head :not_found
+  end
 
   def use_signature?(submission)
     return false if current_user && can?(:read, submission)

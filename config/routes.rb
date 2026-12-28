@@ -25,6 +25,8 @@ Rails.application.routes.draw do
 
   namespace :api, defaults: { format: :json } do
     resource :user, only: %i[show]
+    get 'branch_preview/:signed_uuid/:filename', to: 'branch_preview_documents#show', as: :branch_preview_document,
+                                               constraints: { filename: /[^\/]+/ }, format: false
     resources :submitters, only: %i[index show update]
     resources :submissions, only: %i[index show create update destroy] do
       resources :documents, only: %i[index], controller: 'submission_documents'
@@ -66,6 +68,10 @@ Rails.application.routes.draw do
   resources :submissions_archived, only: %i[index], path: 'submissions/archived'
   resources :submissions, only: %i[index], controller: 'submissions_dashboard'
   resources :submissions, only: %i[show destroy] do
+    get 'branch_pages/:document_uuid/:page', to: 'submission_branch_pages#show', as: :branch_page
+    get 'branch_audit', to: 'submission_branch_audit#show', as: :branch_audit
+    get 'branch_result/:kind/:filename', to: 'submission_branch_result#show', as: :branch_result,
+                                        constraints: { kind: /document|combined/, filename: /[^\/]+/ }, format: false
     resources :unarchive, only: %i[create], controller: 'submissions_unarchive'
     resources :events, only: %i[index], controller: 'submission_events'
     resources :download, only: %i[index], controller: 'submissions_download'
@@ -118,6 +124,7 @@ Rails.application.routes.draw do
     resource :share_link_qr, only: %i[show], controller: 'templates_share_link_qr'
     resources :recipients, only: %i[create], controller: 'templates_recipients'
     resources :prefillable_fields, only: %i[create], controller: 'templates_prefillable_fields'
+    resources :checkbox_groups, only: %i[create], controller: 'templates_checkbox_groups'
     resources :submissions_export, only: %i[index new]
   end
   resources :preview_document_page, only: %i[show], path: '/preview/:signed_key'
@@ -125,6 +132,11 @@ Rails.application.routes.draw do
                          controller: 'api/active_storage_blobs_proxy'
   resource :blobs_proxy, only: %i[show], path: '/blobs_proxy/:signed_uuid/*filename',
                          controller: 'api/active_storage_blobs_proxy'
+  get '/branch_export_attachment/:token/:filename', to: 'branch_export_attachments#show',
+                                                    as: :branch_export_attachment,
+                                                    constraints: { filename: /[^\/]+/ }, format: false
+  get '/branch_export_result/:token/:filename', to: 'branch_export_results#show', as: :branch_export_result,
+                                                constraints: { filename: /[^\/]+/ }, format: false
 
   if !Docuseal.multitenant? || Rails.env.local?
     get '/disk/:encoded_key/*filename' => 'active_storage/disk#show', as: :rails_disk_service
@@ -146,6 +158,11 @@ Rails.application.routes.draw do
   end
 
   resources :submit_form, only: %i[show update], path: 's', param: 'slug' do
+    get 'branch_pages/:document_uuid/:page', to: 'submit_form_branch_pages#show', as: :branch_page
+    get 'branch_partial/:grant/:filename', to: 'submit_form_branch_partial#show', as: :branch_partial,
+                                           constraints: { filename: /[^\/]+/ }, format: false
+    get 'branch_completed_result/:kind/:token/:grant/:filename', to: 'submit_form_branch_completed_result#show',
+        as: :branch_completed_result, constraints: { kind: /document|combined/, filename: /[^\/]+/ }, format: false
     resources :values, only: %i[index], controller: 'submit_form_values'
     resources :download, only: %i[index], controller: 'submit_form_download'
     resources :documents, only: %i[index], controller: 'submit_form_completed_download'
@@ -166,6 +183,9 @@ Rails.application.routes.draw do
 
   resources :submissions_preview, only: %i[show], path: 'e', param: 'slug' do
     get :completed
+    get 'branch_pages/:document_uuid/:page', to: 'submissions_preview_branch_pages#show', as: :branch_page
+    get 'branch_result/:kind/:grant/:filename', to: 'submissions_preview_branch_result#show', as: :branch_result,
+                                                constraints: { kind: /document|combined/, filename: /[^\/]+/ }, format: false
     resources :download, only: %i[index], controller: 'submissions_preview_download'
   end
 

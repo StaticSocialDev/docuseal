@@ -23,6 +23,8 @@ class SubmissionsExportController < ApplicationController
       send_data Submissions::GenerateExportFiles.call(submissions, format: params[:format], expires_at:),
                 filename: "#{@template.name}.xlsx"
     end
+  rescue Branching::InvalidRoute
+    render plain: 'A document path could not be resolved for export.', status: :unprocessable_content
   end
 
   def new

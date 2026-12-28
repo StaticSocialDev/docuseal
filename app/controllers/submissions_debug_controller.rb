@@ -10,6 +10,7 @@ class SubmissionsDebugController < ApplicationController
     @submitter = Submitter.preload({ attachments_attachments: :blob },
                                    submission: { template: { documents_attachments: :blob } })
                           .find_by(slug: params[:submit_form_slug])
+    return head :not_found if @submitter && !@submitter.submission.template_page_branching.nil?
 
     respond_to do |f|
       f.html do

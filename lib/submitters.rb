@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative 'branching/answer_search'
+
 module Submitters
   TRUE_VALUES = ['1', 'true', true].freeze
 
@@ -21,11 +23,20 @@ module Submitters
   module_function
 
   def search(current_user, submitters, keyword)
-    if Docuseal.fulltext_search?
-      fulltext_search(current_user, submitters, keyword)
-    else
-      plain_search(submitters, keyword)
-    end
+    return submitters if keyword.blank?
+    return plain_search(submitters, keyword) unless Docuseal.fulltext_search?
+
+    ordinary = Submitter.where(submission_id: Submission.where(template_page_branching: nil).select(:id))
+    branched = Submitter.where(submission_id: Submission.where.not(template_page_branching: nil).select(:id))
+    ordinary = fulltext_search(current_user, ordinary, keyword)
+    branched = plain_search(branched, keyword)
+
+    result = submitters.where(id: ordinary.select(Submitter.arel_table[:id]))
+                       .or(submitters.where(id: branched.select(Submitter.arel_table[:id])))
+    _, matching_signers = Branching::AnswerSearch.fulltext_matches(
+      Submission.where(id: submitters.select(:submission_id)), SearchEntries.build_tsquery(keyword), signer_scope: submitters
+    )
+    result.or(submitters.where(id: matching_signers))
   end
 
   def fulltext_search(current_user, submitters, keyword)
@@ -72,11 +83,16 @@ module Submitters
         SearchEntries.build_weights_wildcard_tsquery(keyword, weight)
       end
 
-    submitter_ids = SearchEntry.where(record_type: 'Submitter')
-                               .where(account_id: current_user.account_id)
-                               .where(*query)
-                               .limit(keyword.strip.length > 2 ? 500 : 5000)
-                               .pluck(:record_id)
+    entries = SearchEntry.where(record_type: 'Submitter')
+                         .where(account_id: current_user.account_id)
+                         .where(*query)
+    # Contact fields have their own index weights, so an old weight-D answer
+    # cannot satisfy their searches. Preserve native matching for every signer.
+    # Value searches must continue to exclude potentially stale branch answers.
+    if field_name == 'values'
+      entries = entries.where(record_id: Submitter.where(submission_id: Submission.where(template_page_branching: nil).select(:id)).select(:id))
+    end
+    submitter_ids = entries.limit(keyword.strip.length > 2 ? 500 : 5000).pluck(:record_id)
 
     submitters.where(id: submitter_ids.first(100))
   end
@@ -115,18 +131,22 @@ module Submitters
   end
 
   def create_attachment!(submitter, file, metadata: {})
+    blob = create_attachment_blob!(file, metadata:)
+
+    ActiveStorage::Attachment.create!(blob:, name: 'attachments', record: submitter)
+  end
+
+  def create_attachment_blob!(file, metadata: {})
     raise ParamsError, 'file param is missing' if file.blank?
 
     extension = FilenameUtils.dangerous_extension(file.original_filename)
 
     raise MaliciousFileExtension, "File type '.#{extension}' is not allowed." if extension
 
-    blob = ActiveStorage::Blob.create_and_upload!(io: file.tap(&:rewind).open,
-                                                  filename: file.original_filename,
-                                                  content_type: file.content_type,
-                                                  metadata:)
-
-    ActiveStorage::Attachment.create!(blob:, name: 'attachments', record: submitter)
+    ActiveStorage::Blob.create_and_upload!(io: file.tap(&:rewind).open,
+                                           filename: file.original_filename,
+                                           content_type: file.content_type,
+                                           metadata:)
   end
 
   def build_prefill_attachment_data(submitter, attachment)

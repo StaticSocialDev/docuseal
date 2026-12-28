@@ -29,6 +29,8 @@ module Templates
         end
       end
 
+      template.page_branching = Branching::Remap.document_ids(template.page_branching, schema_uuids_replacements)
+
       attachments =
         original_template.schema_documents.filter_map do |document|
           new_attachment_uuid = schema_uuids_replacements[document.uuid]

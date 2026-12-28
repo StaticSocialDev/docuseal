@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/route_lock'
+
 class SubmitFormInviteController < ApplicationController
   skip_before_action :authenticate_user!
   skip_authorization_check
@@ -7,6 +9,7 @@ class SubmitFormInviteController < ApplicationController
   def create
     @submitter = Submitter.find_by!(slug: params[:submit_form_slug])
 
+    return create_branched unless @submitter.submission.template_page_branching.nil?
     return head :unprocessable_content unless can_invite?(@submitter)
 
     invite_submitters = filter_invite_submitters(@submitter, 'invite_by_uuid')
@@ -41,6 +44,46 @@ class SubmitFormInviteController < ApplicationController
   end
 
   private
+
+  def create_branched
+    required_roles = []
+    @submitter = Branching::RouteLock.with_submitter(@submitter.id) do |signer, submission|
+      signer.association(:submission).target = submission
+      raise Branching::InvalidRoute, 'Signer cannot invite' unless signer.slug == params[:submit_form_slug] && can_invite?(signer)
+
+      @submitter = signer
+      submission.submitters.reload
+      required_roles = filter_invite_submitters(signer, 'invite_by_uuid')
+      optional_roles = filter_invite_submitters(signer, 'optional_invite_by_uuid')
+
+      (required_roles + optional_roles).each do |item|
+        attrs = submitters_attributes.find { |entry| entry[:uuid] == item['uuid'] }
+        next unless attrs && attrs[:email].present?
+
+        email = Submissions.normalize_email(attrs[:email])
+        submission.submitters.create!(uuid: attrs[:uuid], email: email, account_id: signer.account_id)
+        SubmissionEvents.create_with_tracking_data(signer, 'invite_party', request, { uuid: attrs[:uuid] })
+      end
+
+      submission.update!(submitters_order: :preserved)
+      signer
+    end
+
+    @submitter.submission.submitters.reload
+    all_invited = required_roles.all? do |role|
+      @submitter.submission.submitters.any? { |signer| signer.uuid == role['uuid'] }
+    end
+    return head :unprocessable_content unless all_invited
+
+    Submitters::SubmitValues.call(@submitter, ActionController::Parameters.new(completed: 'true'), request)
+    head :ok
+  rescue Submitters::SubmitValues::RequiredFieldError => e
+    render json: { field_uuid: e.message }, status: :unprocessable_content
+  rescue Submitters::SubmitValues::CompletionPending => e
+    render json: { error: e.message }, status: :internal_server_error
+  rescue Submitters::SubmitValues::ValidationError, Branching::InvalidRoute => e
+    render json: { error: e.message }, status: :unprocessable_content
+  end
 
   def can_invite?(submitter)
     !submitter.declined_at? &&

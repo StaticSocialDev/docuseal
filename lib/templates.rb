@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
+require_relative 'branching/convert_checkbox_group'
+
 module Templates
   COLOR_REGEXP = /\A(#(?:[0-9a-f]{3}|[0-9a-f]{6})|[a-z]+)\z/i
 
   TEMPLATE_BUILDER_FIELDS = %i[id author_id folder_id external_id name slug
-                               schema fields submitters variables_schema preferences
+                               schema fields submitters variables_schema preferences page_branching
                                shared_link source archived_at created_at updated_at].freeze
 
   EXPIRATION_DURATIONS = {
@@ -148,6 +150,7 @@ module Templates
 
   def serialize_for_builder(template)
     data = template.as_json(only: TEMPLATE_BUILDER_FIELDS)
+    data['branching_revision'] = Branching::ConvertCheckboxGroup.revision(template)
 
     data['documents'] = template.schema_documents.preload(:blob, { preview_images_attachments: :blob }).as_json(
       only: %i[id uuid],

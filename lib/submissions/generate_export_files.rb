@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require_relative '../branching/visible_pages'
+require_relative '../branching/result_pdf'
+
 module Submissions
   module GenerateExportFiles
     UnknownFormat = Class.new(StandardError)
@@ -57,34 +60,56 @@ module Submissions
     def build_table_rows(submissions, expires_at: nil)
       submissions.preload(submitters: [{ attachments_attachments: :blob, documents_attachments: :blob }])
                  .find_each.map do |submission|
-        submission_data = []
-        submitters_count = submission.submitters.size
+        if submission.template_page_branching.nil?
+          build_submission_row(submission, expires_at:)
+        else
+          Submission.transaction do
+            locked = Submission.lock.find(submission.id)
+            raise Branching::InvalidRoute, 'Branching is not configured' if locked.template_page_branching.nil?
 
-        submission.submitters.each do |submitter|
-          template_submitters = submission.template_submitters || submission.template.submitters
-          submitter_name = template_submitters.find { |s| s['uuid'] == submitter.uuid }['name']
-
-          submission_data += build_submission_data(submitter, submitter_name, submitters_count)
-
-          submission_data += submitter_formatted_fields(submitter, expires_at:).map do |field|
-            {
-              name: column_name(field[:name], submitter_name, submitters_count),
-              value: field[:value]
-            }
-          end
-
-          next if submitter != submission.submitters.select(&:completed_at?).max_by(&:completed_at)
-
-          submission_data += submitter.documents.map.with_index(1) do |attachment, index|
-            {
-              name: "#{I18n.t('document')} #{index}",
-              value: ActiveStorage::Blob.proxy_url(attachment.blob, expires_at:)
-            }
+            build_submission_row(locked, branched: true, expires_at:)
           end
         end
-
-        submission_data
       end
+    end
+
+    def build_submission_row(submission, branched: false, expires_at: nil)
+      submission_data = []
+      submitters = submission.submitters.to_a
+      submitters_count = submitters.size
+
+      submitters.each do |submitter|
+        submitter.association(:submission).target = submission if branched
+        template_submitters = submission.template_submitters || submission.template.submitters
+        submitter_name = template_submitters.find { |s| s['uuid'] == submitter.uuid }['name']
+        state = Branching::VisiblePages.call(submitter) if branched
+
+        submission_data += build_submission_data(submitter, submitter_name, submitters_count)
+
+        submission_data += submitter_formatted_fields(submitter, state:, expires_at:).map do |field|
+          {
+            name: column_name(field[:name], submitter_name, submitters_count),
+            value: field[:value]
+          }
+        end
+
+        next if submitter != submitters.select(&:completed_at?).max_by(&:completed_at)
+
+        if branched
+          result = branch_export_result(submitter, expires_at:)
+          submission_data << { name: "#{I18n.t('document')} 1", value: result } if result
+          next
+        end
+
+        submission_data += submitter.documents.map.with_index(1) do |attachment, index|
+          {
+            name: "#{I18n.t('document')} #{index}",
+            value: ActiveStorage::Blob.proxy_url(attachment.blob, expires_at:)
+          }
+        end
+      end
+
+      submission_data
     end
 
     def build_submission_data(submitter, submitter_name, submitters_count)
@@ -120,7 +145,7 @@ module Submissions
       submitters_count > 1 ? "#{submitter_name} - #{name}" : name
     end
 
-    def submitter_formatted_fields(submitter, expires_at: nil)
+    def submitter_formatted_fields(submitter, state: nil, expires_at: nil)
       fields = submitter.submission.template_fields || submitter.submission.template.fields
 
       template_fields = fields.select { |f| f['submitter_uuid'] == submitter.uuid }
@@ -128,7 +153,9 @@ module Submissions
       attachments_index = submitter.attachments.index_by(&:uuid)
 
       template_field_counters = Hash.new { 0 }
-      template_fields.map do |template_field|
+      template_fields.filter_map do |template_field|
+        next if state && template_field['areas'].present? && !state['areas_by_field'].key?(template_field['uuid'])
+
         submitter_value = submitter.values.fetch(template_field['uuid'], nil)
         template_field_type = template_field['type']
         template_field_counters[template_field_type] += 1
@@ -140,12 +167,12 @@ module Submissions
           if template_field_type.in?(%w[image signature])
             attachment = attachments_index[submitter_value]
 
-            ActiveStorage::Blob.proxy_url(attachment.blob, expires_at:) if attachment
+            export_attachment_url(submitter, template_field, attachment, state:, expires_at:) if attachment
           elsif template_field_type == 'file'
             Array.wrap(submitter_value).compact_blank.filter_map do |e|
               attachment = attachments_index[e]
 
-              ActiveStorage::Blob.proxy_url(attachment.blob, expires_at:) if attachment
+              export_attachment_url(submitter, template_field, attachment, state:, expires_at:) if attachment
             end
           else
             submitter_value
@@ -153,6 +180,32 @@ module Submissions
 
         { name: template_field_name, uuid: template_field['uuid'], value: }
       end
+    end
+
+    def export_attachment_url(submitter, field, attachment, state:, expires_at:)
+      return ActiveStorage::Blob.proxy_url(attachment.blob, expires_at:) unless state
+
+      payload = [submitter.submission_id, submitter.id, field['uuid'], attachment.uuid, expires_at&.to_i]
+      token = ApplicationRecord.signed_id_verifier.generate(payload, purpose: :branch_export_attachment)
+      r.branch_export_attachment_url(token:, filename: attachment.blob.filename.to_s, **Docuseal.default_url_options)
+    end
+
+    # Do not generate a result during export. As in the ordinary export, a
+    # link is included only after the selected result has been published.
+    def branch_export_result(submitter, expires_at:)
+      return unless submitter.submission.branching_locked_route
+      return unless LockEvent.exists?(key: "result_attachments:#{submitter.id}", event_name: :complete)
+
+      results = submitter.documents.select do |attachment|
+        attachment.metadata['original_uuid'] == Branching::ResultPdf.output_uuid(submitter.submission) &&
+          attachment.blob.content_type == 'application/pdf'
+      end
+      return unless results.one?
+
+      attachment = results.first
+      payload = [submitter.submission_id, submitter.id, attachment.uuid, expires_at&.to_i]
+      token = ApplicationRecord.signed_id_verifier.generate(payload, purpose: :branch_export_result)
+      r.branch_export_result_url(token:, filename: attachment.blob.filename.to_s, **Docuseal.default_url_options)
     end
 
     def r

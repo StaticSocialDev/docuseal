@@ -8,6 +8,7 @@ module Templates
     def call(template, params = {}, extract_fields: false)
       documents, = Templates::CreateAttachments.call(template, params, extract_fields:)
       submitter = template.submitters.first
+      replaced_uuids = {}
 
       documents.each_with_index do |document, index|
         replaced_document_schema = template.schema[index]
@@ -18,6 +19,7 @@ module Templates
         }
 
         if replaced_document_schema
+          replaced_uuids[replaced_document_schema['attachment_uuid']] = document.uuid
           template.fields.each do |field|
             next if field['areas'].blank?
 
@@ -61,6 +63,7 @@ module Templates
         end
       end
 
+      template.page_branching = Branching::Remap.document_ids(template.page_branching, replaced_uuids)
       documents
     end
   end

@@ -42,6 +42,8 @@
 #  fk_rails_...  (submission_id => submissions.id)
 #
 class Submitter < ApplicationRecord
+  attr_accessor :branching_refresh
+
   belongs_to :submission
   belongs_to :account
   has_one :template, through: :submission
@@ -59,6 +61,9 @@ class Submitter < ApplicationRecord
 
   has_many_attached :documents
   has_many_attached :attachments
+  # Keep prior-path uploads outside the active attachment list while retaining
+  # their original IDs for DocuSeal's remembered-signature feature.
+  has_many_attached :branch_retained_attachments
   has_many_attached :preview_documents
   has_many :template_accesses, through: :submission
   has_many :email_events, as: :emailable, dependent: (Docuseal.multitenant? ? nil : :destroy)
