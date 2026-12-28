@@ -18,7 +18,7 @@ The page-matching preflight compares bounded-resolution renderings and page geom
 
 ## Verification and release status
 
-Fictional two-signer tests have exercised both example document paths, answer restoration, final answer cleanup, and selected PDF generation. Real email delivery, a complete editor-to-signing walkthrough in the saved preview, recovery across separate sites, and production release remain open. The preview does not supply a production backup or failover guarantee.
+Fictional two-signer tests have exercised both example document paths from the saved preview's editor through signing and selected PDF generation. They also checked answer restoration and final cleanup of the unused path. The reviewer signature placement in that fixture was artificial, and no external email was sent. Real email delivery, recovery across separate sites, and production release remain open. The preview does not supply a production backup or failover guarantee.
 
 Focused editor-logic tests can be run from the repository root with:
 

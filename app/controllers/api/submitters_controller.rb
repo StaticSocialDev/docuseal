@@ -47,11 +47,13 @@ module Api
       # Keep the original update atomic: a rejected API request must not save
       # a snapshot. Remember the fields used for normalization so that a
       # concurrent template edit or branch conversion cannot replace them.
-      snapshot_source = if submission.template_id? && (submission.template_fields.blank? || submission.template_schema.nil?)
+      snapshot_source = if submission.template_id? &&
+                           (submission.template_fields.blank? || submission.template_schema.nil?)
                           {
                             fields: (submission.template_fields || submission.template.fields).deep_dup,
                             schema: (submission.template_schema || submission.template.schema).deep_dup,
-                            variables_schema: (submission.variables_schema || submission.template.variables_schema)&.deep_dup,
+                            variables_schema: (submission.variables_schema ||
+                                               submission.template.variables_schema)&.deep_dup,
                             submitters: submission.template_submitters.deep_dup
                           }
                         end
@@ -75,7 +77,8 @@ module Api
           current_template = current.template
           unchanged = (current.template_fields || current_template.fields) == snapshot_source[:fields] &&
                       (current.template_schema || current_template.schema) == snapshot_source[:schema] &&
-                      (current.variables_schema || current_template.variables_schema) == snapshot_source[:variables_schema] &&
+                      (current.variables_schema || current_template.variables_schema) ==
+                      snapshot_source[:variables_schema] &&
                       current.template_submitters == snapshot_source[:submitters]
           raise Submitters::SubmitValues::ValidationError, 'Request fields changed; retry the update' unless unchanged
         end
@@ -143,7 +146,9 @@ module Api
 
       normalized, attachments = Submissions::NormalizeParamUtils.normalize_submitter_params!(
         submitter_params.merge(role: role['name']),
-        @submitter.template || Template.new(submitters: @submitter.submission.template_submitters, account: @submitter.account),
+        @submitter.template || Template.new(
+          submitters: @submitter.submission.template_submitters, account: @submitter.account
+        ),
         for_submitter: @submitter, purpose: :api
       )
 
@@ -163,8 +168,9 @@ module Api
         completion_work_id = BranchCompletionWork.create!(submitter: signer, is_last: is_last).id
       end
 
-      @submitter = Branching::RouteLock.with_submitter(@submitter.id, after_validation: finalize,
-                                                                      allow_field_config_changes: true) do |signer, submission|
+      @submitter = Branching::RouteLock.with_submitter(
+        @submitter.id, after_validation: finalize, allow_field_config_changes: true
+      ) do |signer, submission|
         signer.association(:submission).target = submission
         authorize!(:update, signer)
         raise Branching::InvalidRoute, 'Recipient has already declined' if signer.declined_at?

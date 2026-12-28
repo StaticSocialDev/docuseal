@@ -49,7 +49,8 @@ module Branching
       account = submission.account.reload
       config = account.account_configs.where(key: CONFIG_KEYS).pluck(:key, :value).to_h
       inputs = {
-        pages:, output_pages:, route: submission.template_page_branching.deep_dup, fields: submission.template_fields.deep_dup,
+        pages:, output_pages:, route: submission.template_page_branching.deep_dup,
+        fields: submission.template_fields.deep_dup,
         schema: submission.template_schema.deep_dup, locked_route: submission.branching_locked_route&.deep_dup,
         documents: docs.map { |doc| [doc.id, doc.uuid, doc.blob_id, doc.metadata] }, configs: config.deep_dup,
         account: account.attributes.deep_dup,
@@ -98,13 +99,14 @@ module Branching
       file_links = config[AccountConfig::WITH_FILE_LINKS_KEY] == true
       snapshot[:signers].reject(&:completed_at?).each_with_index do |signer, index|
         Submissions::GenerateResultAttachments.fill_submitter_fields(
-          signer, account, { ResultPdf::KEY => pdf }, branch_page_map: page_map, is_flatten: flatten,
-                                                      with_headings: index.zero?, with_signature_id: config[AccountConfig::WITH_SIGNATURE_ID] == true,
-                                                      with_submitter_timezone: config[AccountConfig::WITH_SUBMITTER_TIMEZONE_KEY] == true,
-                                                      with_timestamp_seconds: config[AccountConfig::WITH_TIMESTAMP_SECONDS_KEY] == true,
-                                                      with_signature_id_reason: config[AccountConfig::WITH_SIGNATURE_ID_REASON_KEY] != false,
-                                                      with_signature_id_completed_at: config[AccountConfig::WITH_SIGNATURE_ID_COMPLETED_AT_KEY] == true,
-                                                      with_file_links: file_links, file_links_expire_at: file_links ? Accounts.link_expires_at(account) : nil
+          signer, account, { ResultPdf::KEY => pdf },
+          branch_page_map: page_map, is_flatten: flatten,
+          with_headings: index.zero?, with_signature_id: config[AccountConfig::WITH_SIGNATURE_ID] == true,
+          with_submitter_timezone: config[AccountConfig::WITH_SUBMITTER_TIMEZONE_KEY] == true,
+          with_timestamp_seconds: config[AccountConfig::WITH_TIMESTAMP_SECONDS_KEY] == true,
+          with_signature_id_reason: config[AccountConfig::WITH_SIGNATURE_ID_REASON_KEY] != false,
+          with_signature_id_completed_at: config[AccountConfig::WITH_SIGNATURE_ID_COMPLETED_AT_KEY] == true,
+          with_file_links: file_links, file_links_expire_at: file_links ? Accounts.link_expires_at(account) : nil
         )
       end
       output = StringIO.new

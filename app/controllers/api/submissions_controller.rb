@@ -3,7 +3,8 @@
 module Api
   class SubmissionsController < ApiBaseController
     SUBMISSION_COLUMNS = %i[id name slug source submitters_order expire_at completed_at created_at updated_at
-                            archived_at variables template_id template_submitters template_page_branching created_by_user_id].freeze
+                            archived_at variables template_id template_submitters template_page_branching
+                            created_by_user_id].freeze
     TEMPLATE_COLUMNS = %i[id name external_id created_at updated_at folder_id submitters].freeze
 
     load_and_authorize_resource :template, only: :create
@@ -155,7 +156,8 @@ module Api
       if post_create_error
         Rails.logger.error("Branched request post-creation action failed: #{post_create_error.class}")
         raise Submitters::SubmitValues::CompletionPending,
-              'The request was saved, but processing may be delayed. Please contact the sender.', cause: post_create_error
+              'The request was saved, but processing may be delayed. Please contact the sender.',
+              cause: post_create_error
       end
 
       SearchEntries.enqueue_reindex(submissions)

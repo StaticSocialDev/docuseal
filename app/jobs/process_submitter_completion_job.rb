@@ -140,7 +140,8 @@ class ProcessSubmitterCompletionJob
     attempt_follow_up.call { enqueue_completed_emails(submitter) } if is_last
     create_completed_documents!(submitter) unless completion_work
 
-    send_invitation_email = completion_work ? completion_work.send_invitation_email? : params['send_invitation_email'] != false
+    send_invitation_email =
+      completion_work ? completion_work.send_invitation_email? : params['send_invitation_email'] != false
     if !submission.completed_at && submission.submitters_order_preserved? && send_invitation_email &&
        Submission.exists?(id: submission.id, completed_at: nil)
       next_submitters = attempt_follow_up.call { enqueue_next_submitter_request_notification(submitter) }
@@ -170,7 +171,8 @@ class ProcessSubmitterCompletionJob
   def ensure_finished_artifacts!(submitter, submission, completion_work)
     results = submitter.documents_attachments.includes(:blob).to_a
     expected_uuid = "branching-#{submission.id}"
-    selected_result = results.one? && results.first.metadata['original_uuid'] == expected_uuid && results.first.blob.present?
+    selected_result = results.one? && results.first.metadata['original_uuid'] == expected_uuid &&
+                      results.first.blob.present?
     audit = submission.audit_trail_attachment if completion_work.is_last
     raise MissingCompletionArtifact, 'Finished completion is missing its selected result or audit attachment' unless
       selected_result && (!completion_work.is_last || audit&.blob.present?)

@@ -44,7 +44,8 @@ module Branching
                            else
                              frozen_data[2] == current_data[2]
                            end
-        unless frozen_data.first(2) == current_data.first(2) && fields_unchanged && locked == submission.branching_locked_route
+        unless frozen_data.first(2) == current_data.first(2) && fields_unchanged &&
+               locked == submission.branching_locked_route
           raise InvalidRoute, 'The request definition changed during signing'
         end
 
@@ -124,7 +125,8 @@ module Branching
       locked = submission.branching_locked_route
       if locked
         assert_matches_lock!(state, locked)
-      elsif (preloaded_signers ? submission.submitters.any?(&:completed_at?) : submission.submitters.where.not(completed_at: nil).exists?)
+      elsif (preloaded_signers ? submission.submitters.any?(&:completed_at?) :
+                                 submission.submitters.where.not(completed_at: nil).exists?)
         raise InvalidRoute, 'A completed signer has no locked route'
       end
       state
