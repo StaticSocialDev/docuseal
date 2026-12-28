@@ -3,7 +3,8 @@
 require_relative '../../lib/branching/convert_checkbox_group'
 
 RSpec.describe Branching::ConvertCheckboxGroup do
-  let(:template) { create(:template, attachment_count: 0) }
+  let(:author) { create(:user) }
+  let(:template) { create(:template, account: author.account, author:, attachment_count: 0) }
   let(:draft) { { 'entry' => 'page', 'nodes' => { 'page' => { 'type' => 'page', 'page' => {}, 'next' => nil } } } }
   let(:selections) do
     [{ 'field_uuid' => 'individual', 'value' => 'Individual' },
