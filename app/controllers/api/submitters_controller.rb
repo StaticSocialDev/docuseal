@@ -35,9 +35,7 @@ module Api
     end
 
     def show
-      if @submitter.completed_at?
-        Submissions::EnsureResultGenerated.call(@submitter)
-      end
+      Submissions::EnsureResultGenerated.call(@submitter) if @submitter.completed_at?
 
       render json: Submitters::SerializeForApi.call(@submitter, with_template: true, with_events: true, params:)
     end
@@ -170,8 +168,10 @@ module Api
         signer.association(:submission).target = submission
         authorize!(:update, signer)
         raise Branching::InvalidRoute, 'Recipient has already declined' if signer.declined_at?
-        raise Branching::InvalidRoute,
-              'Request fields changed; retry the update' unless submission.template_fields == source_fields
+        unless submission.template_fields == source_fields
+          raise Branching::InvalidRoute,
+                'Request fields changed; retry the update'
+        end
         if normalized[:completed] && !Submitters::AuthorizedForForm.pass_submitters_order?(signer)
           raise Branching::InvalidRoute, 'The previous signer must complete first'
         end
@@ -205,9 +205,9 @@ module Api
         Submitters.send_signature_requests([@submitter])
       end
       SearchEntries.enqueue_reindex(@submitter)
-      Submitter.where(id: cleaned_signer_ids - [@submitter.id]).find_each { |signer|
+      Submitter.where(id: cleaned_signer_ids - [@submitter.id]).find_each do |signer|
         SearchEntries.enqueue_reindex(signer)
-      }
+      end
       render json: Submitters::SerializeForApi.call(@submitter, with_template: false, with_urls: true,
                                                                 with_events: false, params:)
     rescue Submitters::SubmitValues::CompletionPending => e

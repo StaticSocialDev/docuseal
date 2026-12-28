@@ -36,8 +36,10 @@ module Branching
                     end
       originals = attachments.where(uuid: ids).preload(:blob, preview_images_attachments: :blob).lock.to_a
       by_id = originals.index_by(&:uuid)
-      raise InvalidRoute,
-            'A source document is missing or ambiguous' unless originals.size == ids.size && by_id.size == ids.size
+      unless originals.size == ids.size && by_id.size == ids.size
+        raise InvalidRoute,
+              'A source document is missing or ambiguous'
+      end
 
       counts = originals.to_h do |document|
         count = document.image? ? 1 : document.metadata.dig('pdf', 'number_of_pages')
@@ -60,8 +62,10 @@ module Branching
       new_fields = fields.deep_dup
       new_fields.each do |field|
         Array(field['areas']).each do |area|
-          raise InvalidRoute,
-                'A field refers to an unknown document' unless area.is_a?(Hash) && replacements.key?(area['attachment_uuid'])
+          unless area.is_a?(Hash) && replacements.key?(area['attachment_uuid'])
+            raise InvalidRoute,
+                  'A field refers to an unknown document'
+          end
 
           area['attachment_uuid'] = replacements.fetch(area['attachment_uuid'])
         end

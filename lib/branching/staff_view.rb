@@ -13,9 +13,9 @@ module Branching
       state = RouteLock.read_state(submission)
       values = VisibleValues.call(submission, state)
       pending_owner = if state['pending_field']
-                        submission.template_fields.find { |field|
+                        submission.template_fields.find do |field|
                           field['uuid'] == state['pending_field']
-                        }&.dig('submitter_uuid')
+                        end&.dig('submitter_uuid')
                       end
       VisiblePages.assert_documents_match!(submission, state, values, include_submitter_uuid: pending_owner)
       [state, values, pending_owner]

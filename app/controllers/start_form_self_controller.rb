@@ -25,7 +25,9 @@ class StartFormSelfController < ApplicationController
       @submitter.assign_attributes(ip: request.remote_ip, ua: request.user_agent)
     end
 
-    raise ActiveRecord::RecordInvalid.new(@submitter) unless Submitters::StartForm.save_with_branch_readiness(@submitter)
+    unless Submitters::StartForm.save_with_branch_readiness(@submitter)
+      raise ActiveRecord::RecordInvalid.new(@submitter)
+    end
 
     Submitters::StartForm.enqueue_new_submitter_jobs(@submitter) if is_new_record
 

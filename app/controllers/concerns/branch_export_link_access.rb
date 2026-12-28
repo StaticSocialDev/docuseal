@@ -9,9 +9,13 @@ module BranchExportLinkAccess
 
     configs = submitter.account.account_configs.where(key: [AccountConfig::DOWNLOAD_LINKS_AUTH_KEY,
                                                             AccountConfig::DOWNLOAD_LINKS_EXPIRE_KEY])
-    raise CanCan::AccessDenied if configs.any? { |config| config.key == AccountConfig::DOWNLOAD_LINKS_AUTH_KEY && config.value }
+    if configs.any? { |config| config.key == AccountConfig::DOWNLOAD_LINKS_AUTH_KEY && config.value }
+      raise CanCan::AccessDenied
+    end
     return if expires_at && expires_at >= Time.current.to_i
-    return if expires_at.nil? && configs.any? { |config| config.key == AccountConfig::DOWNLOAD_LINKS_EXPIRE_KEY && config.value == false }
+    if expires_at.nil? && configs.any? { |config| config.key == AccountConfig::DOWNLOAD_LINKS_EXPIRE_KEY && config.value == false }
+      return
+    end
 
     raise CanCan::AccessDenied
   end

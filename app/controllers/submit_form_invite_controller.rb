@@ -49,8 +49,10 @@ class SubmitFormInviteController < ApplicationController
     required_roles = []
     @submitter = Branching::RouteLock.with_submitter(@submitter.id) do |signer, submission|
       signer.association(:submission).target = submission
-      raise Branching::InvalidRoute,
-            'Signer cannot invite' unless signer.slug == params[:submit_form_slug] && can_invite?(signer)
+      unless signer.slug == params[:submit_form_slug] && can_invite?(signer)
+        raise Branching::InvalidRoute,
+              'Signer cannot invite'
+      end
 
       @submitter = signer
       submission.submitters.reload

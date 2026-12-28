@@ -11,7 +11,10 @@ raise 'Use an empty disposable docuseal_signer_check test database' unless
 queued = []
 WebhookUrls.define_singleton_method(:enqueue_events) { |_record, _event| }
 SearchEntries.define_singleton_method(:enqueue_reindex) { |_record| }
-ProcessSubmitterCompletionJob.define_singleton_method(:perform_async) { |args| queued << args; 'fictional-job-id' }
+ProcessSubmitterCompletionJob.define_singleton_method(:perform_async) do |args|
+  queued << args
+  'fictional-job-id'
+end
 
 account = Account.create!(name: 'Fictional post-commit check')
 user = account.users.create!(email: 'post-commit@example.invalid', password: SecureRandom.hex(24))
@@ -79,7 +82,9 @@ saved_message = 'Your signature was saved, but processing may be delayed. Please
                                   request)
     raise 'Post-commit error was not reported'
   rescue Submitters::SubmitValues::CompletionPending => e
-    raise 'Incorrect saved-signature error' unless e.message == saved_message && e.cause&.message == "fictional #{failure} failure"
+    unless e.message == saved_message && e.cause&.message == "fictional #{failure} failure"
+      raise 'Incorrect saved-signature error'
+    end
   ensure
     target.define_singleton_method(method_name, original)
   end
@@ -110,11 +115,17 @@ end
       raise 'Completion queue failure was not reported' unless outcome == 'success'
     rescue Submitters::SubmitValues::CompletionPending => e
       expected = outcome == 'nil' ? 'Completion job was not queued' : 'fictional completion queue failure'
-      raise 'Incorrect completion-queue error' unless outcome != 'success' && e.message == saved_message && e.cause&.message == expected
+      unless outcome != 'success' && e.message == saved_message && e.cause&.message == expected
+        raise 'Incorrect completion-queue error'
+      end
     end
     work = BranchCompletionWork.find_by!(submitter: signer)
-    raise 'Completed signing state was not retained' unless signer.reload.completed_at? && submission.reload.branching_locked_route
-    raise 'Incorrect completion enqueue' unless attempts.size == 1 && attempts.first['branch_completion_work_id'] == work.id
+    unless signer.reload.completed_at? && submission.reload.branching_locked_route
+      raise 'Completed signing state was not retained'
+    end
+    unless attempts.size == 1 && attempts.first['branch_completion_work_id'] == work.id
+      raise 'Incorrect completion enqueue'
+    end
 
     puts "Completion queue #{outcome}: signed state retained and one enqueue attempted."
   ensure

@@ -96,7 +96,9 @@ module Branching
         values = signer.values.filter_map do |field_id, value|
           value if visible.key?(field_id) && fields.dig(field_id, 'submitter_uuid') == signer.uuid
         end.flatten.filter_map do |value|
-          next if !value.is_a?(String) || value.length > SearchEntries::MAX_VALUE_LENGTH || SearchEntries::UUID_REGEXP.match?(value)
+          if !value.is_a?(String) || value.length > SearchEntries::MAX_VALUE_LENGTH || SearchEntries::UUID_REGEXP.match?(value)
+            next
+          end
 
           TextUtils.transliterate(value)
         end
@@ -104,9 +106,9 @@ module Branching
         next if text.blank?
 
         clean = text.tr('\\', ' ')
-        hyphens = (clean.scan(/\b[^\s]*?\d-[^\s]+?\b/) + clean.scan(/\b[^\s]+-\d[^\s]*?\b/)).uniq.map { |word|
+        hyphens = (clean.scan(/\b[^\s]*?\d-[^\s]+?\b/) + clean.scan(/\b[^\s]+-\d[^\s]*?\b/)).uniq.map do |word|
           word.delete("'")
-        }
+        end
         { id: signer.id, submission_id: submission.id, text:, hyphens: }
       end
     rescue InvalidRoute

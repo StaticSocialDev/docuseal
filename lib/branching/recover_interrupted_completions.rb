@@ -17,8 +17,10 @@ module Branching
         ENV['BRANCH_RECOVERY_SESSION_MODE_CONFIRMED'] == 'true'
       raise WorkerSession::Unsupported, 'Worker sessions require PostgreSQL' unless
         ActiveRecord::Base.connection.adapter_name == 'PostgreSQL'
-      raise ArgumentError,
-            'Recovery cursor must be a nonnegative integer' unless after_id.is_a?(Integer) && after_id >= 0
+      unless after_id.is_a?(Integer) && after_id >= 0
+        raise ArgumentError,
+              'Recovery cursor must be a nonnegative integer'
+      end
 
       cutoff = now - MINIMUM_AGE
       candidates = BranchCompletionWork.where(worker_protocol: WorkerSession::PROTOCOL,
@@ -30,12 +32,10 @@ module Branching
                                        .order(:id).limit(BATCH_SIZE).to_a
       counts = Hash.new(0)
       candidates.each do |work|
-        begin
-          counts[RecoverInterruptedClaim.call(work, older_than: cutoff)] += 1
-        rescue StandardError => e
-          counts[:failed] += 1
-          Rails.logger.error("Interrupted branch recovery failed: #{e.class}")
-        end
+        counts[RecoverInterruptedClaim.call(work, older_than: cutoff)] += 1
+      rescue StandardError => e
+        counts[:failed] += 1
+        Rails.logger.error("Interrupted branch recovery failed: #{e.class}")
       end
       # Move past active or otherwise ineligible claims so a full batch cannot
       # indefinitely hide newer claims. Wrap after the final partial batch.

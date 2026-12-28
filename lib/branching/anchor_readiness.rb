@@ -46,9 +46,9 @@ module Branching
 
         signer = signers.first
         raise InvalidRoute, 'Signer answers must be a map' unless signer.values.is_a?(Hash)
-        unless field['options'].all? { |option|
+        unless field['options'].all? do |option|
           option['value'].is_a?(String) && !option['value'].match?(/\A[[:space:]]*\z/)
-        }
+        end
           raise InvalidRoute, 'Branching options need explicit labels'
         end
 

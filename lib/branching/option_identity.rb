@@ -12,8 +12,10 @@ module Branching
       unless field.is_a?(Hash) && %w[radio select].include?(field['type'])
         raise InvalidRoute, 'Anchor must be a single-choice field'
       end
-      raise InvalidRoute,
-            'Invalid fallback label' unless fallback_word.is_a?(String) && !fallback_word.match?(/\A[[:space:]]*\z/)
+      unless fallback_word.is_a?(String) && !fallback_word.match?(/\A[[:space:]]*\z/)
+        raise InvalidRoute,
+              'Invalid fallback label'
+      end
 
       options = field['options']
       raise InvalidRoute, 'Anchor has no options' unless options.is_a?(Array) && !options.empty?

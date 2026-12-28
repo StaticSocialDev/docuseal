@@ -87,9 +87,7 @@ module Submissions
     def call(submitter)
       return generate_detached_signature_attachments(submitter) if detached_signature?(submitter)
 
-      unless submitter.submission.template_page_branching.nil?
-        return Submissions::EnsureResultGenerated.call(submitter)
-      end
+      return Submissions::EnsureResultGenerated.call(submitter) unless submitter.submission.template_page_branching.nil?
 
       pdfs_index = generate_pdfs(submitter)
 
@@ -147,8 +145,10 @@ module Submissions
     # signer. The result coordinator checks ownership before saving it.
     def prepare_branch_result(submitter, preparation_id: nil)
       submission = submitter.submission
-      raise ArgumentError,
-            'A branched result is required' if submission.template_page_branching.nil? || detached_signature?(submitter)
+      if submission.template_page_branching.nil? || detached_signature?(submitter)
+        raise ArgumentError,
+              'A branched result is required'
+      end
 
       pdfs_index = generate_pdfs(submitter)
       account = submitter.account

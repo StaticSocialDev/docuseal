@@ -48,9 +48,9 @@ module Submissions
       last_submitter = if submission.template_page_branching.nil?
                          submission.submitters.select(&:completed_at).max_by(&:completed_at)
                        else
-                         submission.submitters.select(&:completed_at).max_by { |signer|
+                         submission.submitters.select(&:completed_at).max_by do |signer|
                            [signer.completed_at, signer.id]
-                         }
+                         end
                        end
 
       I18n.with_locale(last_submitter.metadata.fetch('lang', account.locale)) do
@@ -143,9 +143,9 @@ module Submissions
                                                                AccountConfig::WITH_SUBMITTER_TIMEZONE_KEY])
 
       last_submitter = if branch_data
-                         submission.submitters.select(&:completed_at).max_by { |signer|
+                         submission.submitters.select(&:completed_at).max_by do |signer|
                            [signer.completed_at, signer.id]
-                         }
+                         end
                        else
                          submission.submitters.select(&:completed_at).max_by(&:completed_at)
                        end
@@ -611,12 +611,14 @@ module Submissions
         pages = state.fetch('pages').deep_dup
         ids = pages.map { |page| page.fetch('attachment_uuid') }.uniq
         documents_by_uuid = locked.schema_documents.where(uuid: ids).preload(:blob).index_by(&:uuid)
-        raise Branching::InvalidRoute,
-              'A selected source document is unavailable' unless documents_by_uuid.size == ids.size
+        unless documents_by_uuid.size == ids.size
+          raise Branching::InvalidRoute,
+                'A selected source document is unavailable'
+        end
 
-        { submission: locked, state:, pages:, documents: ids.map { |id|
+        { submission: locked, state:, pages:, documents: ids.map do |id|
           documents_by_uuid.fetch(id)
-        }, documents_by_uuid: }
+        end, documents_by_uuid: }
       end
     end
 

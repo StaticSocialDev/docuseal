@@ -141,7 +141,9 @@ module Submitters
 
       Submitter.transaction do
         saved = submitter.save
-        Branching::AnchorReadiness.call(submitter.submission) if saved && !submitter.submission.template_page_branching.nil?
+        if saved && !submitter.submission.template_page_branching.nil?
+          Branching::AnchorReadiness.call(submitter.submission)
+        end
         saved
       end
     end

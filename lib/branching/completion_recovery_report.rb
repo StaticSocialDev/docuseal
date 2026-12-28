@@ -10,8 +10,10 @@ module Branching
     module_function
 
     def call(now: Time.current, age_seconds: DEFAULT_AGE_SECONDS, sample_size: MAX_SAMPLE)
-      raise ArgumentError,
-            'Age must be a positive number of seconds' unless age_seconds.is_a?(Integer) && age_seconds.positive?
+      unless age_seconds.is_a?(Integer) && age_seconds.positive?
+        raise ArgumentError,
+              'Age must be a positive number of seconds'
+      end
       raise ArgumentError, 'Sample size is out of range' unless sample_size.is_a?(Integer) && sample_size.between?(1,
                                                                                                                    MAX_SAMPLE)
 

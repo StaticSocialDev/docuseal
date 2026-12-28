@@ -176,8 +176,10 @@ class ProcessSubmitterCompletionJob
       selected_result && (!completion_work.is_last || audit&.blob.present?)
 
     sha256 = results.first.metadata['sha256']
-    raise MissingCompletionArtifact,
-          'Finished completion is missing its result checksum' unless sha256.is_a?(String) && sha256.present?
+    unless sha256.is_a?(String) && sha256.present?
+      raise MissingCompletionArtifact,
+            'Finished completion is missing its result checksum'
+    end
 
     verify_finished_blob!(results.first.blob, expected_sha256: sha256)
     verify_finished_blob!(audit.blob) if completion_work.is_last

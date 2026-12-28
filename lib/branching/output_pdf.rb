@@ -19,8 +19,10 @@ module Branching
         original_geometry = [original.box(:media).value, original.box(:crop).value, original[:Rotate].to_i % 360]
         replacement_geometry = [replacement.box(:media).value, replacement.box(:crop).value,
                                 replacement[:Rotate].to_i % 360]
-        raise InvalidRoute,
-              'The matching pages have different geometry' unless original_geometry == replacement_geometry
+        unless original_geometry == replacement_geometry
+          raise InvalidRoute,
+                'The matching pages have different geometry'
+        end
       end
 
       [PageAssembler.call(documents: documents, pages: output_pages, preserve_forms: preserve_forms), page_map]

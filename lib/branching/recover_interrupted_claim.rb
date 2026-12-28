@@ -14,8 +14,10 @@ module Branching
       namespace, id = WorkerSession.lock_key(work)
       work.class.transaction do
         connection = work.class.connection
-        raise WorkerSession::Unsupported,
-              'Worker session requires PostgreSQL' unless connection.adapter_name == 'PostgreSQL'
+        unless connection.adapter_name == 'PostgreSQL'
+          raise WorkerSession::Unsupported,
+                'Worker session requires PostgreSQL'
+        end
 
         current_pid = connection.select_value('SELECT pg_backend_pid()').to_i
         # PostgreSQL advisory locks are reentrant in the same session. Never
@@ -60,8 +62,10 @@ module Branching
         ["#{work.kind}:#{signer.id}"]
       else
         keys = ["result_attachments:#{signer.id}"]
-        keys.concat(["audit_trail:#{signer.submission_id}", "combined_document:#{signer.id}",
-                     "merged_document:#{signer.id}"]) if work.is_last?
+        if work.is_last?
+          keys.concat(["audit_trail:#{signer.submission_id}", "combined_document:#{signer.id}",
+                       "merged_document:#{signer.id}"])
+        end
         keys
       end
     end

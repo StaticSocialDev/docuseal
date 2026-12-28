@@ -26,9 +26,9 @@ module Branching
 
       ids = [field_id, *option_ids] if option_ids.is_a?(Array)
       unless ids && selections.is_a?(Array) && ids.size == selections.size + 1 &&
-             ids.all? { |id|
+             ids.all? do |id|
                id.is_a?(String) && id.match?(/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i)
-             }
+             end
         raise InvalidRoute, 'Invalid proposed field IDs'
       end
 

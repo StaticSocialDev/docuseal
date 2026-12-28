@@ -19,34 +19,40 @@ module Branching
       raise InvalidRoute, 'Choose at least two checkboxes' unless selections.is_a?(Array) && selections.size >= 2
       raise InvalidRoute, 'A group name is required' unless name.is_a?(String) && !name.strip.empty?
       raise InvalidRoute, 'Required setting must be true or false' unless [true, false].include?(required)
-      raise InvalidRoute,
-            'Template references must be provided' unless references.is_a?(Array) || references.is_a?(Hash)
+      unless references.is_a?(Array) || references.is_a?(Hash)
+        raise InvalidRoute,
+              'Template references must be provided'
+      end
 
       field_index = fields.each_with_object({}) do |field, index|
-        raise InvalidRoute,
-              'Invalid field ID' unless field.is_a?(Hash) && field['uuid'].is_a?(String) && !field['uuid'].empty?
+        unless field.is_a?(Hash) && field['uuid'].is_a?(String) && !field['uuid'].empty?
+          raise InvalidRoute,
+                'Invalid field ID'
+        end
         raise InvalidRoute, 'Duplicate field ID' if index.key?(field['uuid'])
 
         index[field['uuid']] = field
       end
       ids = selections.map { |selection| selection.is_a?(Hash) && selection['field_uuid'] }
       labels = selections.map { |selection| selection.is_a?(Hash) && selection['value'] }
-      raise InvalidRoute, 'Duplicate checkbox selection' unless ids.all? { |id|
+      raise InvalidRoute, 'Duplicate checkbox selection' unless ids.all? do |id|
         id.is_a?(String)
-      } && ids.uniq.size == ids.size
+      end && ids.uniq.size == ids.size
       unless labels.all? { |label| label.is_a?(String) && !label.strip.empty? } &&
              labels.map { |label| label.strip.downcase }.uniq.size == labels.size
         raise InvalidRoute, 'Give each answer a different label'
       end
 
       selected = ids.map { |id| field_index[id] }
-      raise InvalidRoute, 'Select existing checkboxes' unless selected.all? { |field|
+      raise InvalidRoute, 'Select existing checkboxes' unless selected.all? do |field|
         field && field['type'] == 'checkbox'
-      }
+      end
 
       roles = selected.map { |field| field['submitter_uuid'] }.uniq
-      raise InvalidRoute,
-            'Checkboxes must belong to one signer' unless roles.size == 1 && roles.first.is_a?(String) && !roles.first.empty?
+      unless roles.size == 1 && roles.first.is_a?(String) && !roles.first.empty?
+        raise InvalidRoute,
+              'Checkboxes must belong to one signer'
+      end
 
       selected.each { |field| validate_checkbox!(field) }
       other_fields = fields.reject { |field| ids.include?(field['uuid']) }
@@ -58,9 +64,9 @@ module Branching
       end
 
       new_ids = Array.new(selections.size + 1) { uuid_generator.call }
-      unless new_ids.all? { |id|
+      unless new_ids.all? do |id|
         id.is_a?(String) && !id.empty? && !field_index.key?(id)
-      } && new_ids.uniq.size == new_ids.size
+      end && new_ids.uniq.size == new_ids.size
         raise InvalidRoute, 'Unable to create unique field IDs'
       end
 

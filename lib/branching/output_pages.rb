@@ -63,9 +63,9 @@ module Branching
     end
 
     def validate_overrides!(overrides, choices, documents)
-      unless overrides.is_a?(Hash) && overrides.keys.sort == choices.keys.sort && overrides.values.all? { |item|
+      unless overrides.is_a?(Hash) && overrides.keys.sort == choices.keys.sort && overrides.values.all? do |item|
         item.is_a?(Array)
-      }
+      end
         raise InvalidRoute, 'Map the shared page for every choice'
       end
 

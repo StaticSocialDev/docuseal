@@ -31,7 +31,9 @@ module Branching
             ActiveRecord::Base.connection_pool.with_connection do
               recovered = RecoverInterruptedCompletions.call(after_id: interrupted_cursor)
               interrupted_cursor = recovered[:next_after_id]
-              Rails.logger.info("Interrupted branch recovery: released=#{recovered[:released]}") if recovered[:released].positive?
+              if recovered[:released].positive?
+                Rails.logger.info("Interrupted branch recovery: released=#{recovered[:released]}")
+              end
             end
           rescue StandardError => e
             # An interrupted-claim scan must not stop the separate scan for

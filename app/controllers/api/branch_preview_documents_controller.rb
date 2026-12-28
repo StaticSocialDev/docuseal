@@ -54,7 +54,9 @@ module Api
       require_auth = configs.any? { |config| config.key == AccountConfig::DOWNLOAD_LINKS_AUTH_KEY && config.value }
       raise CanCan::AccessDenied if require_auth
       return if expiry && expiry >= Time.current.to_i
-      return if expiry.nil? && configs.any? { |config| config.key == AccountConfig::DOWNLOAD_LINKS_EXPIRE_KEY && config.value == false }
+      if expiry.nil? && configs.any? { |config| config.key == AccountConfig::DOWNLOAD_LINKS_EXPIRE_KEY && config.value == false }
+        return
+      end
 
       raise CanCan::AccessDenied
     end

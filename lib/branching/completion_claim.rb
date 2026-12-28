@@ -19,9 +19,7 @@ module Branching
 
       work.class.transaction do
         locked = work.class.lock.find(work.id)
-        unless locked.publication_claim_valid?(token)
-          raise Lost, 'Completion processing claim is no longer valid'
-        end
+        raise Lost, 'Completion processing claim is no longer valid' unless locked.publication_claim_valid?(token)
 
         yield
       end

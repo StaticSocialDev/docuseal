@@ -25,9 +25,9 @@ class BranchExportAttachmentsController < ApplicationController
       submitter.association(:submission).target = submission
       authorize_branch_export_link!(submitter, expires_at)
       state = Branching::VisiblePages.call(submitter)
-      field = submission.template_fields.find { |item|
+      field = submission.template_fields.find do |item|
         item['uuid'] == field_id && item['submitter_uuid'] == submitter.uuid
-      }
+      end
       return head :not_found unless field && field['type'].in?(%w[file image signature])
       return head :not_found if field['areas'].present? && !state['areas_by_field'].key?(field_id)
       return head :not_found unless Array.wrap(submitter.values[field_id]).include?(attachment_id)

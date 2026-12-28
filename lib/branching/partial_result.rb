@@ -72,9 +72,9 @@ module Branching
           latest = submission.submitters.where.not(completed_at: nil).order(:completed_at, :id).last
           next false unless state['pages'] == snapshot[:pages] && latest&.id == snapshot[:latest]&.id
           next false unless state.fetch('output_pages', state['pages']) == snapshot[:output_pages]
-          if !attachment && SourceDocuments.call(submission).map { |document|
+          if !attachment && SourceDocuments.call(submission).map do |document|
             [document.id, document.uuid, document.blob_id]
-          } != snapshot[:source_keys]
+          end != snapshot[:source_keys]
             next false
           end
           if attachment && !ActiveStorage::Attachment.exists?(id: attachment.id)

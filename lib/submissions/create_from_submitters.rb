@@ -18,9 +18,9 @@ module Submissions
 
       build_batch = lambda do
         Array.wrap(submissions_attrs).filter_map do |attrs|
-          if template.page_branching && branch_prepare.nil? && attrs[:submitters].any? { |submitter|
+          if template.page_branching && branch_prepare.nil? && attrs[:submitters].any? do |submitter|
             submitter[:completed].present?
-          }
+          end
             raise Branching::InvalidRoute, 'Create the branching request before completing its recipients'
           end
 
