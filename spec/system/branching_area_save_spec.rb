@@ -3,6 +3,9 @@
 # Exercises the real signer page and database with a fictional template. The
 # branching test switch is scoped to this example and never enables production.
 RSpec.describe 'Branching area save' do
+  # The signer owns its transaction and deliberately rejects nested ones.
+  self.use_transactional_tests = false
+
   around do |example|
     previous = ENV.fetch('DOCUSEAL_BRANCHING_TEST_MODE', nil)
     ENV['DOCUSEAL_BRANCHING_TEST_MODE'] = 'true'
@@ -11,8 +14,11 @@ RSpec.describe 'Branching area save' do
     ENV['DOCUSEAL_BRANCHING_TEST_MODE'] = previous
   end
 
+  after { @fictional_account&.destroy! }
+
   it 'persists a clicked multi-select choice before an anchor refresh' do
-    account = create(:account)
+    expect(ActiveRecord::Base.connection.transaction_open?).to be(false)
+    account = @fictional_account = create(:account)
     author = create(:user, account: account)
     template = create(:template, account: account, author: author,
                                  attachment_count: 3, only_field_types: %w[radio multiple])
@@ -50,7 +56,8 @@ RSpec.describe 'Branching area save' do
       window.fetch = async (...args) => {
         const response = await originalFetch(...args);
         const calls = JSON.parse(sessionStorage.getItem('fictionalFetches') || '[]');
-        calls.push({ status: response.status, refresh: response.headers.get('X-Branch-Refresh') });
+        const body = response.ok ? null : await response.clone().text();
+        calls.push({ status: response.status, refresh: response.headers.get('X-Branch-Refresh'), body });
         sessionStorage.setItem('fictionalFetches', JSON.stringify(calls));
         return response;
       };
