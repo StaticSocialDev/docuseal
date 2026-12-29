@@ -182,7 +182,7 @@
         class="aspect-square base-checkbox"
         :class="{ '!w-auto !h-full': area.w > area.h, '!w-full !h-auto': area.w <= area.h }"
         :checked="!!modelValue && modelValue.includes(optionValue(option))"
-        @change="updateMultipleSelectValue(optionValue(option))"
+        @click="updateMultipleSelectValue(optionValue(option))"
       >
       <IconCheck
         v-else-if="!!modelValue && modelValue.includes(optionValue(option))"
