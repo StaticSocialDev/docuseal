@@ -14,7 +14,7 @@ RSpec.describe Branching::ConvertCheckboxGroup do
     %w[individual entity].each_with_index.map do |id, index|
       { 'uuid' => id, 'submitter_uuid' => 'customer', 'name' => id, 'type' => 'checkbox',
         'preferences' => {}, 'areas' => [{ 'attachment_uuid' => 'doc', 'page' => 0,
-                                           'x' => 0.1, 'y' => 0.1 + index * 0.1, 'w' => 0.05, 'h' => 0.05 }] }
+                                           'x' => 0.1, 'y' => 0.1 + (index * 0.1), 'w' => 0.05, 'h' => 0.05 }] }
     end
   end
 

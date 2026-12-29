@@ -8,11 +8,13 @@ RSpec.describe Branching::Route do
   let(:fields) do
     [
       { 'uuid' => 'type', 'type' => 'radio',
-        'areas' => [{ 'attachment_uuid' => 'questionnaire', 'page' => 0, 'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }],
+        'areas' => [{ 'attachment_uuid' => 'questionnaire', 'page' => 0,
+                      'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }],
         'options' => [{ 'uuid' => 'individual', 'value' => 'Individual' },
                       { 'uuid' => 'entity', 'value' => 'Entity' }] },
       { 'uuid' => 'signature_type', 'type' => 'select',
-        'areas' => [{ 'attachment_uuid' => 'questionnaire', 'page' => 0, 'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }],
+        'areas' => [{ 'attachment_uuid' => 'questionnaire', 'page' => 0,
+                      'x' => 0.1, 'y' => 0.1, 'w' => 0.1, 'h' => 0.1 }],
         'options' => [{ 'uuid' => 'ssn', 'value' => 'SSN' }, { 'uuid' => 'tin', 'value' => 'TIN' }] },
       { 'uuid' => 'qualifications', 'type' => 'multiple',
         'areas' => [{ 'attachment_uuid' => 'questionnaire', 'page' => 1 }],

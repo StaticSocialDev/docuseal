@@ -20,7 +20,8 @@ RSpec.describe Branching::CheckboxGroup do
 
   def convert(**overrides)
     counter = 0
-    described_class.convert(**{ fields: fields, selections: selections, name: 'Purchaser type', required: true, references: [],
+    described_class.convert(**{ fields: fields, selections: selections, name: 'Purchaser type',
+                                required: true, references: [],
                                 uuid_generator: -> { counter += 1; "new-#{counter}" } }.merge(overrides))
   end
 

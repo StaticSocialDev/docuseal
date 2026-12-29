@@ -5,8 +5,9 @@
 require 'stringio'
 
 raise 'Use an empty disposable docuseal_signer_check test database' unless
-  Rails.env.test? && ActiveRecord::Base.connection.select_value('SELECT current_database()') == 'docuseal_signer_check' &&
-  !Account.exists?
+  Rails.env.test? &&
+    ActiveRecord::Base.connection.select_value('SELECT current_database()') == 'docuseal_signer_check' &&
+    !Account.exists?
 
 queued = []
 WebhookUrls.define_singleton_method(:enqueue_events) { |_record, _event| }
@@ -24,7 +25,8 @@ document = HexaPDF::Document.new
 bytes = StringIO.new
 document.write(bytes)
 blob = ActiveStorage::Blob.create_and_upload!(io: bytes.tap(&:rewind), filename: 'fictional.pdf',
-                                              content_type: 'application/pdf', metadata: { pdf: { number_of_pages: 3 } })
+                                              content_type: 'application/pdf',
+                                              metadata: { pdf: { number_of_pages: 3 } })
 attachment = template.documents_attachments.create!(blob:)
 customer_role, reviewer_role, anchor, detail = Array.new(4) { SecureRandom.uuid }
 area = lambda do |page|
@@ -89,8 +91,9 @@ saved_message = 'Your signature was saved, but processing may be delayed. Please
     target.define_singleton_method(method_name, original)
   end
   work = BranchCompletionWork.find_by!(submitter: signer)
-  raise 'Completed signing state was not retained' unless signer.reload.completed_at? &&
-                                                          submission.reload.branching_locked_route['choice_ids'][anchor] == 'entity' && !work.finished_at?
+  raise 'Completed signing state was not retained' unless
+    signer.reload.completed_at? && submission.reload.branching_locked_route['choice_ids'][anchor] == 'entity' &&
+    !work.finished_at?
   raise 'Completion work was not enqueued once' unless queued.length == before + 1 &&
                                                        queued.last['branch_completion_work_id'] == work.id
 
