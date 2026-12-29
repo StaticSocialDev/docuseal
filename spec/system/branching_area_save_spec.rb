@@ -44,6 +44,17 @@ RSpec.describe 'Branching area save' do
                                    email: 'fictional@example.invalid')
 
     visit submit_form_path(slug: submitter.slug)
+    page.execute_script <<~JS
+      sessionStorage.removeItem('fictionalFetches');
+      const originalFetch = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await originalFetch(...args);
+        const calls = JSON.parse(sessionStorage.getItem('fictionalFetches') || '[]');
+        calls.push({ status: response.status, refresh: response.headers.get('X-Branch-Refresh') });
+        sessionStorage.setItem('fictionalFetches', JSON.stringify(calls));
+        return response;
+      };
+    JS
     choose anchor.fetch('options').first.fetch('value')
     find('.field-area input[type="checkbox"][aria-label="Red"]').click
 
@@ -56,7 +67,11 @@ RSpec.describe 'Branching area save' do
         # The original execution context can disappear during navigation.
         raise unless e.class.name.start_with?('Ferrum::')
       end
-      raise 'Branch refresh did not finish' if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        saved = submitter.reload.values.slice(anchor.fetch('uuid'), multiple.fetch('uuid'))
+        calls = page.evaluate_script("sessionStorage.getItem('fictionalFetches')")
+        raise "Branch refresh did not finish; fictional saved values: #{saved.inspect}; fetches: #{calls}"
+      end
 
       sleep 0.05
     end
