@@ -6,8 +6,8 @@ require 'stringio'
 
 raise 'Use an empty disposable docuseal_signer_check test database' unless
   Rails.env.test? &&
-    ActiveRecord::Base.connection.select_value('SELECT current_database()') == 'docuseal_signer_check' &&
-    !Account.exists?
+  ActiveRecord::Base.connection.select_value('SELECT current_database()') == 'docuseal_signer_check' &&
+  !Account.exists?
 
 queued = []
 WebhookUrls.define_singleton_method(:enqueue_events) { |_record, _event| }
