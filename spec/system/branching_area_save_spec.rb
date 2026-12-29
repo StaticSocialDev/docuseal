@@ -6,6 +6,8 @@ RSpec.describe 'Branching area save' do
   # The signer owns its transaction and deliberately rejects nested ones.
   self.use_transactional_tests = false
 
+  let!(:account) { create(:account) }
+
   around do |example|
     previous = ENV.fetch('DOCUSEAL_BRANCHING_TEST_MODE', nil)
     ENV['DOCUSEAL_BRANCHING_TEST_MODE'] = 'true'
@@ -14,11 +16,10 @@ RSpec.describe 'Branching area save' do
     ENV['DOCUSEAL_BRANCHING_TEST_MODE'] = previous
   end
 
-  after { @fictional_account&.destroy! }
+  after { account.destroy! }
 
   it 'persists a clicked multi-select choice before an anchor refresh' do
     expect(ActiveRecord::Base.connection.transaction_open?).to be(false)
-    account = @fictional_account = create(:account)
     author = create(:user, account: account)
     template = create(:template, account: account, author: author,
                                  attachment_count: 3, only_field_types: %w[radio multiple])
@@ -50,19 +51,8 @@ RSpec.describe 'Branching area save' do
                                    email: 'fictional@example.invalid')
 
     visit submit_form_path(slug: submitter.slug)
-    page.execute_script <<~JS
-      sessionStorage.removeItem('fictionalFetches');
-      const originalFetch = window.fetch;
-      window.fetch = async (...args) => {
-        const response = await originalFetch(...args);
-        const calls = JSON.parse(sessionStorage.getItem('fictionalFetches') || '[]');
-        const body = response.ok ? null : await response.clone().text();
-        calls.push({ status: response.status, refresh: response.headers.get('X-Branch-Refresh'), body });
-        sessionStorage.setItem('fictionalFetches', JSON.stringify(calls));
-        return response;
-      };
-    JS
     choose anchor.fetch('options').first.fetch('value')
+    expect(submitter.reload.values[anchor.fetch('uuid')]).to be_nil
     find('.field-area input[type="checkbox"][aria-label="Red"]').click
 
     # Both values must survive the real server response and browser reload.
@@ -76,8 +66,7 @@ RSpec.describe 'Branching area save' do
       end
       if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
         saved = submitter.reload.values.slice(anchor.fetch('uuid'), multiple.fetch('uuid'))
-        calls = page.evaluate_script("sessionStorage.getItem('fictionalFetches')")
-        raise "Branch refresh did not finish; fictional saved values: #{saved.inspect}; fetches: #{calls}"
+        raise "Branch refresh did not finish; fictional saved values: #{saved.inspect}"
       end
 
       sleep 0.05
