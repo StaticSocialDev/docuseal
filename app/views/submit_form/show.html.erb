@@ -142,8 +142,8 @@
           <% first_document_page = seen_documents.add?(document.uuid) %>
           <% preview_images_index = document.preview_images.loaded? ? document.preview_images.index_by { |e| e.filename.base.to_i } : {} %>
           <% page_metadata = preview_images_index[index]&.metadata || document.preview_images.last&.metadata || Templates::ProcessDocument::US_LETTER_SIZE %>
-          <div <%= tag.attributes(id: first_document_page ? "document-#{document.uuid}" : nil,
-                                  data: { branch_document: document.uuid }) %>>
+          <%= tag.div(id: first_document_page ? "document-#{document.uuid}" : nil,
+                      data: { branch_document: document.uuid }) do %>
             <% if first_document_page %><div class="sr_only_content"></div><% end %>
             <page-container class="block relative my-4 shadow-md" style="container-type: size; aspect-ratio: <%= width = page_metadata['width'] %> / <%= height = page_metadata['height'] %>">
               <img loading="lazy" src="<%= submit_form_branch_page_path(@submitter.slug, document_uuid: document.uuid, page: index) %>" width="<%= width %>" height="<%= height %>" alt="<%= "#{t('page')} #{route_index + 1}" %>">
@@ -162,7 +162,7 @@
                 <% end %>
               </div>
             </page-container>
-          </div>
+          <% end %>
         <% end %>
       <% else %>
       <% schema.each do |item| %>
