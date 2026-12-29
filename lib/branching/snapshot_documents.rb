@@ -45,7 +45,7 @@ module Branching
         count = document.image? ? 1 : document.metadata.dig('pdf', 'number_of_pages')
         [document.uuid, count]
       end
-      allow_output_overrides = MatchedOutputs.enabled?(submission)
+      allow_output_overrides = MatchedOutputs.enabled_for_creation?(submission)
       Route.new(submission.template_page_branching, fields:, documents: counts, allow_output_overrides:)
 
       replacements = ids.to_h do |old_id|

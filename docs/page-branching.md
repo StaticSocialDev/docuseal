@@ -1,8 +1,10 @@
-# Page branching in the test build
+# Page branching
 
 Page branching lets a template creator choose a single-choice field and specify the pages that follow each answer. A route may finish at the end of its selected pages. Existing templates without branching keep the normal DocuSeal workflow.
 
-This implementation is still being verified. Production-mode signing of branched submissions is guarded by default. The switches described in [the fictional preview guide](../deploy/branch-preview.md) are for isolated tests with fictional information, not a production deployment.
+This implementation is still being verified. Creating branched submissions is guarded by default. The switches described in [the fictional preview guide](../deploy/branch-preview.md) are for isolated tests with fictional information, not a production deployment.
+
+The proposed release setting is `DOCUSEAL_BRANCHING_ENABLED=true`. It is off unless explicitly set. It allows new branched submissions and matching output pages without the isolated-test switches. Existing branched submissions are intended to remain usable if new creation is later disabled. This setting is not enabled in production by this change; it requires verification and a separately reviewed deployment.
 
 ## Two PDFs with a common page
 
@@ -18,7 +20,7 @@ The page-matching preflight compares bounded-resolution renderings and page geom
 
 ## Verification and release status
 
-Fictional two-signer tests have exercised both example document paths from the saved preview's editor through signing and selected PDF generation. They also checked answer restoration and final cleanup of the unused path. The reviewer signature placement in that fixture was artificial, and no external email was sent. Real email delivery, recovery across separate sites, and production release remain open. The preview does not supply a production backup or failover guarantee.
+Fictional two-signer tests have exercised both example document paths from the saved preview's editor through signing and selected PDF generation. They also checked answer restoration and final cleanup of the unused path. The reviewer signature placement in that fixture was artificial. A separate fictional invitation was accepted through the real email provider; the usual background-worker delivery path still requires an end-to-end check with that provider. Production release remains open. Separate-site recovery is planned after launch and manual end-to-end testing; the current preview does not provide that recovery capability.
 
 Focused editor-logic tests can be run from the repository root with:
 

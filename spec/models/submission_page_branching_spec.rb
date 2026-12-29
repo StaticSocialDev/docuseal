@@ -10,6 +10,53 @@ RSpec.describe Submission do
                      schema: [{ 'attachment_uuid' => 'document', 'name' => 'Original PDF' }])
   end
 
+  context 'when the release setting is enabled' do
+    around do |example|
+      keys = %w[DOCUSEAL_BRANCHING_ENABLED DOCUSEAL_BRANCHING_TEST_MODE
+                DOCUSEAL_BRANCHING_ISOLATED_PRODUCTION_TEST DOCUSEAL_MATCHED_OUTPUTS_TEST_MODE]
+      previous = keys.to_h { |key| [key, ENV.fetch(key, nil)] }
+      keys.each { |key| ENV.delete(key) }
+      ENV['DOCUSEAL_BRANCHING_ENABLED'] = 'true'
+      example.run
+    ensure
+      previous.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+    end
+
+    it 'accepts new branched requests without the isolated test switches' do
+      template.update!(page_branching: graph)
+      submission = described_class.new(template: template, account: template.account)
+      allow(Branching::SnapshotDocuments).to receive(:call)
+
+      expect(submission.branching_test_mode?).to be(false)
+      expect(submission.branching_enabled?).to be(true)
+      expect(Branching::MatchedOutputs.enabled_for_creation?(submission)).to be(true)
+      expect(submission.save).to be(true)
+      expect(submission.reload.template_page_branching).to eq(graph)
+    end
+
+    it 'rejects a route if its template changed after validation' do
+      template.update!(page_branching: graph)
+      submission = described_class.new(template: template, account: template.account)
+      expect(submission).to be_valid
+      template.update!(fields: [{ 'uuid' => 'changed' }])
+
+      expect { submission.save! }.to raise_error(Branching::InvalidRoute, /template changed/i)
+      expect(submission).to be_new_record
+    end
+
+    it 'keeps existing requests readable when new branched requests are disabled' do
+      template.update!(page_branching: graph)
+      submission = described_class.new(template: template, account: template.account)
+      allow(Branching::SnapshotDocuments).to receive(:call)
+      submission.save!
+      ENV.delete('DOCUSEAL_BRANCHING_ENABLED')
+
+      expect(Branching::MatchedOutputs.enabled?(submission.reload)).to be(true)
+      expect(Branching::MatchedOutputs.enabled_for_creation?(submission)).to be(false)
+      expect(described_class.new(template: template, account: template.account)).not_to be_valid
+    end
+  end
+
   it 'preserves native behavior for a request created before branching was added to its template' do
     submission = described_class.create!(template: template, account: template.account)
     expect(submission.template_page_branching).to be_nil

@@ -144,7 +144,7 @@ class Submission < ApplicationRecord
     self.page_branching_source_template ||= source_template
     return if preserve_page_branching_snapshot || source_template.nil? || source_template.page_branching.nil?
 
-    if branching_test_mode?
+    if branching_enabled?
       @branching_source_revision ||= Branching::ConvertCheckboxGroup.revision(source_template)
     end
     return unless template_page_branching.nil?
@@ -155,9 +155,9 @@ class Submission < ApplicationRecord
     self.variables_schema ||= source_template.variables_schema&.deep_dup
   end
 
-  # Remove only once signing, output, preview and API paths enforce the route.
+  # New branched requests remain disabled unless the deployment enables them.
   def page_branching_not_ready
-    return if template_page_branching.nil? || branching_test_mode?
+    return if template_page_branching.nil? || branching_enabled?
 
     errors.add(:base, 'Page branching is not available for signing yet')
   end
@@ -183,7 +183,7 @@ class Submission < ApplicationRecord
       return
     end
 
-    if branching_test_mode? && (current_template.page_branching || template_page_branching)
+    if branching_enabled? && (current_template.page_branching || template_page_branching)
       unless current_template.page_branching && template_page_branching &&
              @branching_source_revision == Branching::ConvertCheckboxGroup.revision(current_template)
         raise Branching::InvalidRoute, 'The template changed; retry the request'
@@ -197,8 +197,13 @@ class Submission < ApplicationRecord
     throw :abort
   end
 
-  # Production remains guarded unless both explicitly named test switches are
-  # set. The second switch is only for an isolated, fictional-data staging
+  # The release setting applies in any environment. Existing test settings are
+  # retained for isolated fictional-data environments and older test scripts.
+  def branching_enabled?
+    ENV['DOCUSEAL_BRANCHING_ENABLED'] == 'true' || branching_test_mode?
+  end
+
+  # The second test switch is only for an isolated, fictional-data staging
   # environment that uses the same Rails mode as the deployment image.
   def branching_test_mode?
     return false unless ENV['DOCUSEAL_BRANCHING_TEST_MODE'] == 'true'

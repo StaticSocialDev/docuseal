@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Exercises the real signer page and database with a fictional template. The
-# branching test switch is scoped to this example and never enables production.
+# release setting is scoped to this example and never enables a deployment.
 RSpec.describe 'Branching area save' do
   # The signer owns its transaction and deliberately rejects nested ones.
   self.use_transactional_tests = false
@@ -9,17 +9,21 @@ RSpec.describe 'Branching area save' do
   let!(:account) { create(:account) }
 
   around do |example|
-    previous = ENV.fetch('DOCUSEAL_BRANCHING_TEST_MODE', nil)
-    ENV['DOCUSEAL_BRANCHING_TEST_MODE'] = 'true'
+    keys = %w[DOCUSEAL_BRANCHING_ENABLED DOCUSEAL_BRANCHING_TEST_MODE
+              DOCUSEAL_BRANCHING_ISOLATED_PRODUCTION_TEST DOCUSEAL_MATCHED_OUTPUTS_TEST_MODE]
+    previous = keys.to_h { |key| [key, ENV.fetch(key, nil)] }
+    keys.each { |key| ENV.delete(key) }
+    ENV['DOCUSEAL_BRANCHING_ENABLED'] = 'true'
     example.run
   ensure
-    ENV['DOCUSEAL_BRANCHING_TEST_MODE'] = previous
+    previous.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
   end
 
   after { account.destroy! }
 
   it 'persists a clicked multi-select choice before an anchor refresh' do
     expect(ActiveRecord::Base.connection.transaction_open?).to be(false)
+    expect(Submission.new.branching_test_mode?).to be(false)
     author = create(:user, account: account)
     template = create(:template, account: account, author: author,
                                  attachment_count: 3, only_field_types: %w[radio multiple])
@@ -45,10 +49,16 @@ RSpec.describe 'Branching area save' do
       'first' => page_node.call(documents[1], nil),
       'second' => page_node.call(documents[2], nil)
     } }
+    # Presence of output_overrides exercises the matched-output gate, even
+    # though this example does not replace the shared page.
+    graph['nodes']['choice']['output_overrides'] = anchor.fetch('options').to_h do |option|
+      [option.fetch('uuid'), []]
+    end
     template.update!(fields: fields, page_branching: graph)
     submission = create(:submission, template: template, created_by_user: author)
     submitter = create(:submitter, submission: submission, uuid: template.submitters.first.fetch('uuid'),
                                    email: 'fictional@example.invalid')
+    ENV.delete('DOCUSEAL_BRANCHING_ENABLED')
 
     visit submit_form_path(slug: submitter.slug)
     choose anchor.fetch('options').first.fetch('value')
