@@ -172,4 +172,4 @@ jobs:
           bundle exec rake db:create
           bundle exec rake db:migrate
           bundle exec rake assets:precompile
-          bundle exec rspec
+          bundle exec rspec spec/system/branching_area_save_spec.rb

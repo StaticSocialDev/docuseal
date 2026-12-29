@@ -4,7 +4,7 @@
 # branching test switch is scoped to this example and never enables production.
 RSpec.describe 'Branching area save' do
   around do |example|
-    previous = ENV['DOCUSEAL_BRANCHING_TEST_MODE']
+    previous = ENV.fetch('DOCUSEAL_BRANCHING_TEST_MODE', nil)
     ENV['DOCUSEAL_BRANCHING_TEST_MODE'] = 'true'
     example.run
   ensure
@@ -24,8 +24,8 @@ RSpec.describe 'Branching area save' do
     multiple = fields.find { |field| field['type'] == 'multiple' }
     anchor.fetch('areas').first['y'] = 0.1
     multiple['required'] = false
-    multiple['areas'] = [multiple.fetch('areas').first.merge('y' => 0.3,
-                                                            'option_uuid' => multiple.fetch('options').first.fetch('uuid'))]
+    option_uuid = multiple.fetch('options').first.fetch('uuid')
+    multiple['areas'] = [multiple.fetch('areas').first.merge('y' => 0.3, 'option_uuid' => option_uuid)]
     page_node = lambda do |document, following|
       { 'type' => 'page', 'page' => { 'attachment_uuid' => document, 'page' => 0 }, 'next' => following }
     end
@@ -52,9 +52,9 @@ RSpec.describe 'Branching area save' do
     loop do
       begin
         break if page.evaluate_script("performance.getEntriesByType('navigation')[0].type") == 'reload'
-      rescue StandardError => error
+      rescue StandardError => e
         # The original execution context can disappear during navigation.
-        raise unless error.class.name.start_with?('Ferrum::')
+        raise unless e.class.name.start_with?('Ferrum::')
       end
       raise 'Branch refresh did not finish' if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
 
