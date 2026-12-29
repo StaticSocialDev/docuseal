@@ -218,9 +218,11 @@ module Submissions
   end
 
   def create_from_submitters(template:, user:, submissions_attrs:, source:, with_template: true,
-                             submitters_order: DEFAULT_SUBMITTERS_ORDER, params: {}, new_fields: nil, branch_prepare: nil)
+                             submitters_order: DEFAULT_SUBMITTERS_ORDER, params: {}, new_fields: nil,
+                             branch_prepare: nil)
     Submissions::CreateFromSubmitters.call(
-      template:, user:, submissions_attrs:, source:, submitters_order:, params:, with_template:, new_fields:, branch_prepare:
+      template:, user:, submissions_attrs:, source:, submitters_order:, params:, with_template:, new_fields:,
+      branch_prepare:
     )
   end
 

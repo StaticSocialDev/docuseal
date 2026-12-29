@@ -361,7 +361,11 @@ export function draftIssues (graph, fields, pages, optionWord = 'Option', roles 
         if (owners.length !== 1) issues.add('branch_anchor_owner_missing')
         else if (owners[0].is_viewer) issues.add('branch_anchor_viewer')
       }
-      if (field?.readonly === true) issues.add('branch_anchor_readonly')
+      // Static defaults that match an option can be resolved by the server
+      // when it creates the request. Dynamic defaults remain uncertain here.
+      const literalDefault = typeof field?.default_value === 'string' && field.default_value.trim() &&
+        !/\{\{?\w+\}\}?/.test(field.default_value) && options.some((option) => option.value === field.default_value)
+      if (field?.readonly === true && !literalDefault) issues.add('branch_anchor_readonly')
       const labels = options.map((option, index) => typeof option.value === 'string' && option.value.trim() ? option.value : `${optionWord} ${index + 1}`)
       if (new Set(labels).size !== labels.length) issues.add('branch_ambiguous_answers')
       if (!node.choices || Array.isArray(node.choices) || typeof node.choices !== 'object' || Object.keys(node.choices).length !== optionIds.length || optionIds.some((key) => !Object.prototype.hasOwnProperty.call(node.choices, key))) {

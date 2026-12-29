@@ -14,8 +14,8 @@ module Branching
         raise ArgumentError,
               'Age must be a positive number of seconds'
       end
-      raise ArgumentError, 'Sample size is out of range' unless sample_size.is_a?(Integer) && sample_size.between?(1,
-                                                                                                                   MAX_SAMPLE)
+      raise ArgumentError, 'Sample size is out of range' unless sample_size.is_a?(Integer) &&
+                                                                sample_size.between?(1, MAX_SAMPLE)
 
       unfinished = BranchCompletionWork.where(finished_at: nil)
       cutoff = now - age_seconds

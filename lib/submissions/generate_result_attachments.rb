@@ -188,7 +188,8 @@ module Submissions
                                                             incremental: is_rotate_incremental)
                    else
                      pdfs, page_map, has_previous = Branching::ResultPdf.prepare(submitter, flatten: is_flatten,
-                                                                                            incremental: is_rotate_incremental)
+                                                                                            incremental:
+                                                                                              is_rotate_incremental)
                      pdfs
                    end
 
@@ -234,7 +235,8 @@ module Submissions
 
       fill_submitter_fields(submitter, submitter.account, pdfs_index, with_signature_id:, is_flatten:,
                                                                       branch_page_map: page_map,
-                                                                      with_headings: has_previous.nil? ? nil : !has_previous,
+                                                                      with_headings: has_previous.nil? ? nil :
+                                                                        !has_previous,
                                                                       with_submitter_timezone:,
                                                                       with_file_links:,
                                                                       with_timestamp_seconds:,
@@ -902,7 +904,8 @@ module Submissions
 
       ActiveRecord::Associations::Preloader.new(records: documents, associations: [:blob]).call
 
-      attachment_uuids = allowed_document_uuids || Submissions.filtered_conditions_schema(submission).pluck('attachment_uuid')
+      attachment_uuids = allowed_document_uuids ||
+                         Submissions.filtered_conditions_schema(submission).pluck('attachment_uuid')
       attachments_index = documents.index_by { |a| a.metadata['original_uuid'] || a.uuid }
 
       attachment_uuids.each_with_object({}) do |uuid, acc|

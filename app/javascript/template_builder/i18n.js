@@ -79,7 +79,7 @@ const en = {
   branch_invalid_area: 'In the template editor, move or resize the branching question so every answer is within its page.',
   branch_anchor_owner_missing: 'Assign the branching question to one valid recipient.',
   branch_anchor_viewer: 'A view-only recipient cannot answer the branching question. Assign it to a signer or prefill an answer before sending.',
-  branch_anchor_readonly: 'The branching question is read-only. Make it editable or prefill an answer before sending.',
+  branch_anchor_readonly: 'The branching question is read-only. Make it editable or provide a valid default or prefilled answer before sending.',
   branch_missing_signature: 'A signer has a signature field on some paths but not others.',
   branch_invalid_signature_area: 'A required signature has an invalid or off-page position.',
   branch_too_many_routes: 'There are too many answer combinations to check. Simplify the branching.',

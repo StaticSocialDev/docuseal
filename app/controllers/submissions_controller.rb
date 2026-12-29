@@ -88,7 +88,8 @@ class SubmissionsController < ApplicationController
                  e.record.errors.full_messages.include?('Page branching is not available for signing yet')
 
     render turbo_stream: turbo_stream.replace(:submitters_error, partial: 'submissions/error',
-                                                                 locals: { error: e.record.errors.full_messages.to_sentence }),
+                                                                 locals: { error: e.record.errors.full_messages
+                                                                                          .to_sentence }),
            status: :unprocessable_content
   end
 

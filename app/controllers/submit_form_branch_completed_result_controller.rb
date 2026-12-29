@@ -18,7 +18,8 @@ class SubmitFormBranchCompletedResultController < ApplicationController
     grant = params[:grant]
     Branching::StaffResult.call(signer.submission, combined: params[:kind] == 'combined',
                                                    authorize: ->(submission) {
-                                                     authorize_branch_completed_result!(submission, slug:, token:, grant:)
+                                                     authorize_branch_completed_result!(submission, slug:, token:,
+                                                                                                    grant:)
                                                    }) do |attachment, filename|
       authorize_branch_attachment!(attachment)
       send_data attachment.download, type: 'application/pdf', disposition: 'attachment', filename:

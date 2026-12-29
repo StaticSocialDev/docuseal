@@ -280,6 +280,42 @@ test('can branch again using an earlier answer after paths rejoin', () => {
   assert.equal(previewRoute(route, { type: 'entity' }).complete, true)
 })
 
+test('previews a second independent anchor after alternative paths rejoin', () => {
+  const { pages, field, newId } = fixture()
+  pages.push({ attachment_uuid: 'variant', page: 1 }, { attachment_uuid: 'variant', page: 2 })
+  const second = {
+    uuid: 'delivery', submitter_uuid: 'customer', name: 'Delivery', type: 'select',
+    options: [{ uuid: 'mail', value: 'Mail' }, { uuid: 'pickup', value: 'Pickup' }],
+    areas: [{ attachment_uuid: 'variant', page: 0, x: 0.1, y: 0.1, w: 0.2, h: 0.1 }]
+  }
+  let route = addQuestion(createInitialRoute(pages, newId), field, newId)
+  route = addQuestion(route, second, newId)
+  const nodeId = (document, page) => Object.keys(route.nodes).find((id) => {
+    const node = route.nodes[id]
+    return node.type === 'page' && node.page.attachment_uuid === document && node.page.page === page
+  })
+  const typeChoice = Object.values(route.nodes).find((node) => node.field_uuid === 'type')
+  const deliveryChoice = Object.values(route.nodes).find((node) => node.field_uuid === 'delivery')
+  typeChoice.choices = { individual: nodeId('form', 1), entity: nodeId('form', 2) }
+  route.nodes[nodeId('form', 1)].next = nodeId('variant', 0)
+  route.nodes[nodeId('form', 2)].next = nodeId('variant', 0)
+  deliveryChoice.choices = { mail: nodeId('variant', 1), pickup: nodeId('variant', 2) }
+  route.nodes[nodeId('variant', 1)].next = null
+  route.nodes[nodeId('variant', 2)].next = null
+
+  assert.deepEqual(draftIssues(route, [field, second], pages), [])
+  assert.equal(previewRoute(route, { type: 'entity' }).pendingField, 'delivery')
+  for (const [type, qualificationPage] of [['individual', 1], ['entity', 2]]) {
+    for (const [delivery, finalPage] of [['mail', 1], ['pickup', 2]]) {
+      const preview = previewRoute(route, { type, delivery })
+      assert.equal(preview.complete, true)
+      assert.deepEqual(preview.pages.map((page) => [page.attachment_uuid, page.page]),
+        [['form', 0], ['form', qualificationPage], ['variant', 0], ['variant', finalPage]])
+    }
+  }
+  assert.equal(readPageLists(route, [field, second], pages), null)
+})
+
 test('warns when a required signature is missing or misplaced on a possible route', () => {
   const { pages, field, newId } = fixture()
   const route = addQuestion(createInitialRoute(pages, newId), field, newId)
@@ -339,6 +375,23 @@ test('warns when an anchor cannot be answered by its assigned recipient', () => 
   field.readonly = false
   assert.ok(draftIssues(route, [field], pages, 'Option', []).includes('branch_anchor_owner_missing'))
   assert.ok(draftIssues(route, [field], pages, 'Option', [roles[0], roles[0]]).includes('branch_anchor_owner_missing'))
+})
+
+test('accepts an explicit valid default for a read-only anchor in the draft', () => {
+  const { pages, field, newId } = fixture()
+  const route = addQuestion(createInitialRoute(pages, newId), field, newId)
+  const roles = [{ uuid: 'customer' }]
+  field.readonly = true
+  field.default_value = 'Individual'
+  assert.ok(!draftIssues(route, [field], pages, 'Option', roles).includes('branch_anchor_readonly'))
+
+  field.default_value = 'Unknown'
+  assert.ok(draftIssues(route, [field], pages, 'Option', roles).includes('branch_anchor_readonly'))
+  field.default_value = ''
+  assert.ok(draftIssues(route, [field], pages, 'Option', roles).includes('branch_anchor_readonly'))
+  field.options[0].value = '{{name}}'
+  field.default_value = '{{name}}'
+  assert.ok(draftIssues(route, [field], pages, 'Option', roles).includes('branch_anchor_readonly'))
 })
 
 test('stages checkbox grouping without changing the saved fields or positions', () => {

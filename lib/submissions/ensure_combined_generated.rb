@@ -43,11 +43,13 @@ module Submissions
           claim, key:, timeout: CHECK_COMPLETE_TIMEOUT, interval: CHECK_EVENT_INTERVAL,
                  on_complete: -> { find_attachment(submitter, with_audit:) },
                  on_wait: -> {
-                   with_audit ? wait_for_complete_or_fail(submitter) : wait_for_complete_or_fail(submitter, with_audit: false)
+                   with_audit ? wait_for_complete_or_fail(submitter) :
+                                wait_for_complete_or_fail(submitter, with_audit: false)
                  },
                  finished_error: GenerationFailed, timeout_error: WaitForCompleteTimeout,
                  on_finished: lambda {
-                   artifact_claim = BranchArtifactClaim.create_or_find_by!(submitter_id: submitter.id, kind: artifact_name(with_audit))
+                   artifact_claim = BranchArtifactClaim.create_or_find_by!(submitter_id: submitter.id,
+                                                                           kind: artifact_name(with_audit))
                    temporary.call(artifact_claim)
                  }
         ) do |token|
@@ -60,7 +62,8 @@ module Submissions
 
     def generate(submitter, with_audit:, claim:, processing_token:)
       if claim && (submitter.submission.template_page_branching.nil? || claim.submitter_id != submitter.id ||
-                   processing_token.blank? || (claim.is_a?(BranchArtifactClaim) && claim.kind != artifact_name(with_audit)))
+                   processing_token.blank? ||
+                   (claim.is_a?(BranchArtifactClaim) && claim.kind != artifact_name(with_audit)))
         raise InvalidCompletionClaim, 'Completion claim does not match the branched signer'
       end
 

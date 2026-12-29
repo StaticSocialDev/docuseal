@@ -68,8 +68,9 @@ module Submissions
           Branching::CompletionClaim.with_lock(completion_work, processing_token) do
             LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
           end
-          attachment = Branching::PreparedAttachment.publish(completion_work, processing_token, key:,
-                                                                                                no_touch: true) do |preparation_id|
+          attachment = Branching::PreparedAttachment.publish(
+            completion_work, processing_token, key:, no_touch: true
+          ) do |preparation_id|
             GenerateResultAttachments.prepare_branch_result(submitter, preparation_id:)
           end
           documents = [attachment]
