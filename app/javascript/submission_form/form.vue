@@ -1853,7 +1853,7 @@ export default {
 
       return null
     },
-    rememberFailedAreaValues (stepIndex, currentFieldUuids) {
+    rememberChangedAreaValues (stepIndex, currentFieldUuids) {
       for (const field of (this.stepFields[stepIndex] || [])) {
         if (currentFieldUuids.includes(field.uuid) || !['checkbox', 'radio', 'multiple'].includes(field.type)) continue
         if (JSON.stringify(this.values[field.uuid]) === JSON.stringify(this.submittedValues[field.uuid])) continue
@@ -1966,6 +1966,13 @@ export default {
       if (this.isSubmitting || this.isFileUploading) return
 
       const currentFieldUuids = this.currentStepFields.map((field) => field.uuid)
+      const dirtyAnchor = (uuid) => (this.branchAnchorIds || []).includes(uuid) &&
+        JSON.stringify(this.values[uuid]) !== JSON.stringify(this.submittedValues[uuid])
+      // A PDF-area click can change its target before the current anchor is
+      // saved. Preserve that choice before an anchor save reloads the page.
+      if (showForm && [...currentFieldUuids, ...this.pendingAreaFieldIds].some(dirtyAnchor)) {
+        this.rememberChangedAreaValues(stepIndex, currentFieldUuids)
+      }
       this.isSubmitting = true
       let restoreFocus = true
       try {
@@ -1973,7 +1980,7 @@ export default {
         if (response?.status === 200 && response.headers?.get('X-Branch-Refresh') === '1') return
 
         if (typeof response?.status === 'number' && response.status !== 200) {
-          if (showForm) this.rememberFailedAreaValues(stepIndex, currentFieldUuids)
+          if (showForm) this.rememberChangedAreaValues(stepIndex, currentFieldUuids)
           const data = await response.json().catch(() => ({}))
           alert(data.error || this.t('save_not_confirmed'))
           return
@@ -1984,7 +1991,7 @@ export default {
         restoreFocus = false
         this.goToStep(stepIndex, scrollToArea, clickUpload)
       } catch (error) {
-        if (showForm) this.rememberFailedAreaValues(stepIndex, currentFieldUuids)
+        if (showForm) this.rememberChangedAreaValues(stepIndex, currentFieldUuids)
         console.error(error)
         alert(this.t('save_not_confirmed'))
       } finally {

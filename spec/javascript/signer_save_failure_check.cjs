@@ -208,6 +208,66 @@ async function main () {
     throw new Error('Revisiting a pending checkbox did not save it as the current step')
   }
 
+  // A PDF-area click changes the target checkbox before the current anchor
+  // is saved. A successful anchor save can refresh the document immediately.
+  const clickingFromAnchor = await run(response(200), false)
+  const currentAnchor = { uuid: 'current-anchor', type: 'radio', required: true }
+  clickingFromAnchor.vm.currentField = currentAnchor
+  clickingFromAnchor.vm.currentStepFields = [currentAnchor]
+  clickingFromAnchor.vm.stepFields = [[currentAnchor], [checkbox]]
+  clickingFromAnchor.vm.branchAnchorIds = [currentAnchor.uuid]
+  clickingFromAnchor.vm.values[currentAnchor.uuid] = 'Entity'
+  clickingFromAnchor.vm.submittedValues[currentAnchor.uuid] = 'Individual'
+  clickingFromAnchor.vm.values[checkbox.uuid] = true
+  clickingFromAnchor.vm.submittedValues[checkbox.uuid] = false
+  const anchorClickRequests = []
+  let anchorClickReloads = 0
+  global.window = { location: { reload: () => { anchorClickReloads++ } } }
+  global.fetch = (url, options) => {
+    anchorClickRequests.push(options.body)
+    return Promise.resolve(options.body.get('values[pending-checkbox]') ? response(200) : branchRefresh)
+  }
+  await clickingFromAnchor.vm.saveAndGoToStep(1, false, true, true)
+  if (anchorClickRequests.length !== 2 || anchorClickRequests[0].get('values[pending-checkbox]') !== 'true' ||
+      clickingFromAnchor.vm.submittedValues[checkbox.uuid] !== true || anchorClickReloads !== 1) {
+    throw new Error('A successful branch refresh discarded the clicked checkbox')
+  }
+
+  clickingFromAnchor.vm.submittedValues[currentAnchor.uuid] = 'Individual'
+  clickingFromAnchor.vm.submittedValues[checkbox.uuid] = false
+  clickingFromAnchor.vm.pendingAreaFieldIds = []
+  anchorClickRequests.length = 0
+  anchorClickReloads = 0
+  alerts.length = 0
+  global.fetch = (url, options) => { anchorClickRequests.push(options.body); return Promise.resolve(response(503)) }
+  await clickingFromAnchor.vm.saveAndGoToStep(1, false, true, true)
+  if (anchorClickRequests.length !== 1 || anchorClickRequests[0].get('values[pending-checkbox]') !== 'true' ||
+      clickingFromAnchor.vm.submittedValues[checkbox.uuid] !== false || clickingFromAnchor.vm.values[checkbox.uuid] !== true ||
+      !clickingFromAnchor.vm.pendingAreaFieldIds.includes(checkbox.uuid) || anchorClickReloads || alerts.length !== 1) {
+    throw new Error('A failed checkbox save did not stop the branch refresh')
+  }
+
+  const clickingWithPendingAnchor = await run(response(200), false)
+  clickingWithPendingAnchor.vm.stepFields = [[clickingWithPendingAnchor.vm.currentField], [currentAnchor], [checkbox]]
+  clickingWithPendingAnchor.vm.branchAnchorIds = [currentAnchor.uuid]
+  clickingWithPendingAnchor.vm.pendingAreaFieldIds = [currentAnchor.uuid]
+  clickingWithPendingAnchor.vm.values[currentAnchor.uuid] = 'Entity'
+  clickingWithPendingAnchor.vm.submittedValues[currentAnchor.uuid] = 'Individual'
+  clickingWithPendingAnchor.vm.values[checkbox.uuid] = true
+  clickingWithPendingAnchor.vm.submittedValues[checkbox.uuid] = false
+  anchorClickRequests.length = 0
+  anchorClickReloads = 0
+  global.fetch = (url, options) => {
+    anchorClickRequests.push(options.body)
+    return Promise.resolve(options.body.get('values[current-anchor]') ? branchRefresh : response(200))
+  }
+  await clickingWithPendingAnchor.vm.saveAndGoToStep(2, false, true, true)
+  if (anchorClickRequests.length !== 3 || anchorClickRequests[1].get('values[pending-checkbox]') !== 'true' ||
+      anchorClickRequests[2].get('values[current-anchor]') !== 'Entity' || anchorClickReloads !== 1) {
+    throw new Error('A pending anchor refresh discarded the clicked checkbox')
+  }
+  global.window = previousWindow
+
   const multiple = { uuid: 'pending-multiple', type: 'multiple' }
   const choices = await run(response(200), false)
   choices.vm.stepFields = [[choices.vm.currentField], [multiple]]
