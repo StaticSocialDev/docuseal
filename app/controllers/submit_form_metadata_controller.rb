@@ -45,7 +45,7 @@ class SubmitFormMetadataController < ApplicationController
       pages = Branching::VisiblePages.call(@submitter)['pages'].group_by { |page| page['attachment_uuid'] }
       documents = submission.schema_documents.where(uuid: pages.keys).preload(:blob)
       text_runs = documents.to_h do |document|
-        allowed = pages.fetch(document.uuid).map { |page| page['page'].to_s }.to_set
+        allowed = pages.fetch(document.uuid).to_set { |page| page['page'].to_s }
         runs = DocumentMetadatas.find_or_create_for_document(document, account_id: submission.account_id).text_runs
         [document.uuid, runs.select { |index, _| allowed.include?(index.to_s) }]
       end

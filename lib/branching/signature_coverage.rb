@@ -12,7 +12,7 @@ module Branching
     def call(fields:, roles:, pages:)
       raise InvalidRoute, 'Missing signer roles' unless roles.is_a?(Array)
 
-      selected = pages.map { |page| [page['attachment_uuid'], page['page']] }.to_set
+      selected = pages.to_set { |page| [page['attachment_uuid'], page['page']] }
       roles.each do |role|
         next if role['is_viewer']
 

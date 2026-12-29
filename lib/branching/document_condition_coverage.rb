@@ -13,7 +13,7 @@ module Branching
     def call(fields:, schema:, pages:, output_pages: [])
       raise InvalidRoute, 'Missing document conditions' unless fields.is_a?(Array) && schema.is_a?(Array)
 
-      selected = pages.map { |page| [page['attachment_uuid'], page['page']] }.to_set
+      selected = pages.to_set { |page| [page['attachment_uuid'], page['page']] }
       documents = (pages + output_pages).pluck('attachment_uuid').to_set
       fields_by_id = fields.index_by { |field| field['uuid'] }
 

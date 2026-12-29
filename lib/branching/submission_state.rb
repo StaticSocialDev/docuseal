@@ -44,7 +44,7 @@ module Branching
     end
 
     def build_state(result, answers, fields, graph, documents, allow_output_overrides)
-      selected_pages = result.fetch('pages').map { |page| [page['attachment_uuid'], page['page']] }.to_set
+      selected_pages = result.fetch('pages').to_set { |page| [page['attachment_uuid'], page['page']] }
       areas_by_field = fields.each_with_object({}) do |field, visible|
         areas = Array(field['areas']).select do |area|
           raise InvalidRoute, 'Invalid field area' unless area.is_a?(Hash)

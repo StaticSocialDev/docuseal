@@ -48,7 +48,7 @@ module Branching
     def fulltext_matches(scope, query, signer_scope: nil)
       allowed = if signer_scope
                   signer_scope.reorder(nil).distinct.pluck(:id, :submission_id).group_by(&:last)
-                              .transform_values { |pairs| pairs.map(&:first).to_set }
+                              .transform_values { |pairs| pairs.to_set(&:first) }
                 end
       ids = scope.where.not(template_page_branching: nil).reorder(nil).distinct.pluck(:id)
       ids &= allowed.keys if allowed
@@ -75,7 +75,7 @@ module Branching
           ) AS selected_answers WHERE #{condition}
         SQL
         matched_ids = SearchEntry.connection.raw_connection.exec_params(sql, [ActiveSupport::JSON.encode(entries)])
-                                 .column_values(0).map(&:to_i).to_set
+                                 .column_values(0).to_set(&:to_i)
         matches.concat(entries.select { |entry| matched_ids.include?(entry[:id]) })
       end
 
