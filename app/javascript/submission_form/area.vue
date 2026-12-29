@@ -8,7 +8,7 @@
     :tabindex="submittable && !isNativeInputField ? 0 : undefined"
     :aria-label="submittable && !isNativeInputField ? fieldAreaLabel : undefined"
     @keydown.enter.prevent="submittable && !isNativeInputField ? $el.click() : undefined"
-    @keydown.space.prevent="submittable && !isNativeInputField ? $el.click() : undefined"
+    @keydown.space="handleAreaSpace"
   >
     <div
       v-if="(!withFieldPlaceholder || !field.name || field.type === 'cells') && !isActive && !isValueSet && field.type !== 'checkbox' && submittable && !area.option_uuid"
@@ -615,6 +615,12 @@ export default {
     })
   },
   methods: {
+    handleAreaSpace (event) {
+      if (this.isNativeInputField) return
+
+      event.preventDefault()
+      if (this.submittable) this.$el.click()
+    },
     optionValue (option) {
       if (option) {
         if (option.value) {
