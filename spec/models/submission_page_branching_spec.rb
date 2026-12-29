@@ -14,7 +14,7 @@ RSpec.describe Submission do
     around do |example|
       keys = %w[DOCUSEAL_BRANCHING_ENABLED DOCUSEAL_BRANCHING_TEST_MODE
                 DOCUSEAL_BRANCHING_ISOLATED_PRODUCTION_TEST DOCUSEAL_MATCHED_OUTPUTS_TEST_MODE]
-      previous = keys.to_h { |key| [key, ENV.fetch(key, nil)] }
+      previous = keys.index_with { |key| ENV.fetch(key, nil) }
       keys.each { |key| ENV.delete(key) }
       ENV['DOCUSEAL_BRANCHING_ENABLED'] = 'true'
       example.run
