@@ -179,26 +179,7 @@ module Branching
     end
 
     def ensure_anchors_available!(entry, nodes, edges, field_index, order)
-      fields_on_page = Hash.new { |hash, key| hash[key] = Set.new }
-      anchor_ids = nodes.values.select { |node| node['type'] == 'choice' }.map { |node| node['field_uuid'] }.uniq
-      anchor_ids.each do |field_id|
-        field = field_index.fetch(field_id)
-        option_ids = field.fetch('options').map { |option| option['uuid'] }
-        Array(field['areas']).each do |area|
-          unless valid_area?(area)
-            raise InvalidRoute, 'Anchor has an invalid area'
-          end
-
-          option_id = area['option_uuid']
-          if option_id && !option_ids.include?(option_id)
-            raise InvalidRoute, 'Anchor area references an unknown option'
-          end
-
-          placed_options = option_id ? [option_id] : option_ids
-          placed_options.each { |id| fields_on_page[[area['attachment_uuid'], area['page']]].add([field_id, id]) }
-        end
-      end
-
+      fields_on_page = anchor_options_by_page(nodes, field_index)
       available_before = { entry => Set.new }
       order.each do |id|
         available = available_before.fetch(id).dup
@@ -209,9 +190,8 @@ module Branching
         else
           field = field_index.fetch(node['field_uuid'])
           needed = field.fetch('options').map { |option| [field['uuid'], option['uuid']] }
-          raise InvalidRoute, 'Anchor is not on every preceding path' unless needed.all? { |item|
-            available.include?(item)
-          }
+          all_available = needed.all? { |item| available.include?(item) }
+          raise InvalidRoute, 'Anchor is not on every preceding path' unless all_available
         end
 
         edges[id].each do |target|
@@ -222,6 +202,25 @@ module Branching
                                      end
         end
       end
+    end
+
+    def anchor_options_by_page(nodes, field_index)
+      fields_on_page = Hash.new { |hash, key| hash[key] = Set.new }
+      anchor_ids = nodes.values.select { |node| node['type'] == 'choice' }.map { |node| node['field_uuid'] }.uniq
+      anchor_ids.each do |field_id|
+        field = field_index.fetch(field_id)
+        option_ids = field.fetch('options').map { |option| option['uuid'] }
+        Array(field['areas']).each do |area|
+          raise InvalidRoute, 'Anchor has an invalid area' unless valid_area?(area)
+
+          option_id = area['option_uuid']
+          raise InvalidRoute, 'Anchor area references an unknown option' if option_id && !option_ids.include?(option_id)
+
+          placed_options = option_id ? [option_id] : option_ids
+          placed_options.each { |id| fields_on_page[[area['attachment_uuid'], area['page']]].add([field_id, id]) }
+        end
+      end
+      fields_on_page
     end
 
     def valid_area?(area)
