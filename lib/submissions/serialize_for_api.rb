@@ -24,27 +24,9 @@ module Submissions
              branch_fields_unavailable: false)
       include_fields = params[:include].to_s.include?('fields')
       if !submission.template_page_branching.nil? && (with_values || include_fields) && !branch_locked
-        signer_ids = submitters&.map(&:id)
-        return Submission.transaction do
-          current = Submission.lock.find(submission.id)
-          raise Branching::InvalidRoute, 'Branching is not configured' if current.template_page_branching.nil?
-
-          signers = current.submitters
-          signers = signers.where(id: signer_ids) if signer_ids
-          signers = signers.preload(documents_attachments: :blob, attachments_attachments: :blob)
-          # A single incompatible request should not prevent an otherwise
-          # useful submission list from loading. Its fields remain unavailable.
-          unavailable = false
-          if include_fields && !with_values
-            begin
-              visible_branch_fields(current)
-            rescue Branching::InvalidRoute
-              unavailable = true
-            end
-          end
-          call(current, signers, params, with_events:, with_documents:, with_values:, expires_at:, branch_locked: true,
-                                         branch_fields_unavailable: unavailable)
-        end
+        return serialize_branch_snapshot(
+          submission, submitters, params, include_fields:, with_events:, with_documents:, with_values:, expires_at:
+        )
       end
 
       submitters ||= submission.submitters.preload(documents_attachments: :blob, attachments_attachments: :blob)
@@ -67,46 +49,78 @@ module Submissions
         json['submission_events'] = Submitters::SerializeForApi.serialize_events(submission.submission_events)
       end
 
-      if include_fields
-        json['fields'] = if branched
-                           branch_fields_unavailable ? [] : visible_branch_fields(submission)
-                         else
-                           submission.template_fields || submission.template&.fields
-                         end
-      end
+      add_fields(json, submission, branched:, branch_fields_unavailable:) if include_fields
 
       if submission.completed_at?
-        last_submitter = submitters.select(&:completed_at?).max_by(&:completed_at)
-
-        if with_documents
-          json['documents'] = serialized_submitters.find do |e|
-            e['id'] == last_submitter&.id
-          end&.fetch('documents', []) || []
-        end
-
-        artifact_urls = Branching::ArtifactUrls.call(submission, expires_at:) if branched
-        json['audit_log_url'] = branched ? artifact_urls[:audit] : submission.audit_log_url(expires_at:)
-        json['combined_document_url'] =
-          branched ? artifact_urls[:combined] : submission.combined_document_url(expires_at:)
-        unless branched
-          json['combined_document_url'] ||= maybe_build_combined_url(submitters, submission, params,
-                                                                     expires_at:)
-        end
-
-        json['status'] = 'completed'
-        json['completed_at'] = submission.completed_at.as_json
+        add_completed_details(json, submission, submitters, serialized_submitters, params,
+                              with_documents:, expires_at:, branched:)
       else
         json['documents'] = [] if with_documents
         json['audit_log_url'] = nil
         json['combined_document_url'] = nil
         json['status'] = submission.completed_at? ? 'completed' : build_status(submission, submitters)
-        json['completed_at'] = submission.completed_at.as_json
       end
 
+      json['completed_at'] = submission.completed_at.as_json
       json['submitters'] = serialized_submitters
 
       json
     end
+
+    def serialize_branch_snapshot(submission, submitters, params, include_fields:, with_events:, with_documents:,
+                                  with_values:, expires_at:)
+      signer_ids = submitters&.map(&:id)
+      Submission.transaction do
+        current = Submission.lock.find(submission.id)
+        raise Branching::InvalidRoute, 'Branching is not configured' if current.template_page_branching.nil?
+
+        signers = current.submitters
+        signers = signers.where(id: signer_ids) if signer_ids
+        signers = signers.preload(documents_attachments: :blob, attachments_attachments: :blob)
+        # A single incompatible request should not prevent an otherwise
+        # useful submission list from loading. Its fields remain unavailable.
+        unavailable = false
+        if include_fields && !with_values
+          begin
+            visible_branch_fields(current)
+          rescue Branching::InvalidRoute
+            unavailable = true
+          end
+        end
+        call(current, signers, params, with_events:, with_documents:, with_values:, expires_at:, branch_locked: true,
+                                       branch_fields_unavailable: unavailable)
+      end
+    end
+    private_class_method :serialize_branch_snapshot
+
+    def add_fields(json, submission, branched:, branch_fields_unavailable:)
+      json['fields'] = if branched
+                         branch_fields_unavailable ? [] : visible_branch_fields(submission)
+                       else
+                         submission.template_fields || submission.template&.fields
+                       end
+    end
+    private_class_method :add_fields
+
+    def add_completed_details(json, submission, submitters, serialized_submitters, params, with_documents:, expires_at:,
+                              branched:)
+      last_submitter = submitters.select(&:completed_at?).max_by(&:completed_at)
+      if with_documents
+        json['documents'] = serialized_submitters.find do |item|
+          item['id'] == last_submitter&.id
+        end&.fetch('documents', []) || []
+      end
+
+      artifact_urls = Branching::ArtifactUrls.call(submission, expires_at:) if branched
+      json['audit_log_url'] = branched ? artifact_urls[:audit] : submission.audit_log_url(expires_at:)
+      json['combined_document_url'] =
+        branched ? artifact_urls[:combined] : submission.combined_document_url(expires_at:)
+      unless branched
+        json['combined_document_url'] ||= maybe_build_combined_url(submitters, submission, params, expires_at:)
+      end
+      json['status'] = 'completed'
+    end
+    private_class_method :add_completed_details
 
     def visible_branch_fields(submission)
       state = Branching::RouteLock.read_state(submission)
