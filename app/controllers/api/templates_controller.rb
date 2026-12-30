@@ -59,13 +59,7 @@ module Api
           @template.folder = TemplateFolders.find_or_create_by_name(current_user, folder_name)
         end
 
-        Array.wrap(roles).each_with_index do |role, index|
-          if (item = @template.submitters[index])
-            item['name'] = role
-          else
-            @template.submitters << { 'name' => role, 'uuid' => SecureRandom.uuid }
-          end
-        end
+        update_submitter_roles(roles)
 
         archived = params.key?(:archived) ? params[:archived] : params.dig(:template, :archived)
 
@@ -79,8 +73,7 @@ module Api
       if conflict
         return render json: {
           error: 'The template changed or a branching revision is required; reload before saving.'
-        },
-                      status: :conflict
+        }, status: :conflict
       end
 
       SearchEntries.enqueue_reindex(@template) if @template.saved_change_to_name?
@@ -108,6 +101,16 @@ module Api
     end
 
     private
+
+    def update_submitter_roles(roles)
+      Array.wrap(roles).each_with_index do |role, index|
+        if (item = @template.submitters[index])
+          item['name'] = role
+        else
+          @template.submitters << { 'name' => role, 'uuid' => SecureRandom.uuid }
+        end
+      end
+    end
 
     def expose_branching_revision(template)
       response.set_header('X-Branching-Revision', Branching::ConvertCheckboxGroup.revision(template))
