@@ -17,7 +17,9 @@
     <%= stylesheet_pack_tag 'application', media: 'all', data: { turbo_track: 'dynamic' } %>
   </head>
   <body>
-    <%= render 'shared/modified_source' %>
+    <div style="position: relative; z-index: 1000;">
+      <%= render 'shared/modified_source' %>
+    </div>
     <main>
       <%= yield %>
     </main>
