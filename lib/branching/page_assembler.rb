@@ -15,10 +15,24 @@ module Branching
     module_function
 
     def call(documents:, pages:, preserve_forms: false)
+      source_pages = resolve_source_pages(documents, pages)
+      selected_pages = selected_page_ids(source_pages)
+      inactive_links = find_inactive_links(source_pages, selected_pages, preserve_forms:)
+      named_links = find_named_links(source_pages, inactive_links)
+
+      source_pages.map(&:first).uniq.each { |document| document.dispatch_message(:complete_objects) }
+      result, imported_by_source = import_pages(source_pages)
+      remove_inactive_destinations!(result, inactive_links)
+      restore_named_destinations!(result, source_pages, named_links)
+      merge_forms!(result, imported_by_source) if preserve_forms
+      finish_result(result)
+    end
+
+    def resolve_source_pages(documents, pages)
       raise InvalidRoute, 'Documents must be a map' unless documents.is_a?(Hash)
       raise InvalidRoute, 'A route must contain a page' unless pages.is_a?(Array) && !pages.empty?
 
-      source_pages = pages.map do |source|
+      pages.map do |source|
         unless source.is_a?(Hash) && source['attachment_uuid'].is_a?(String) && source['page'].is_a?(Integer)
           raise InvalidRoute, 'Invalid source page'
         end
@@ -31,21 +45,23 @@ module Branching
 
         [document, index]
       end
+    end
 
-      selected_pages = Hash.new { |hash, document| hash[document] = Set.new }
+    def selected_page_ids(source_pages)
+      selected = Hash.new { |hash, document| hash[document] = Set.new }
       source_pages.each do |document, index|
         page = document.pages[index]
-        selected_pages[document].add([page.oid, page.gen])
+        selected[document].add([page.oid, page.gen])
       end
+      selected
+    end
 
-      # A link to a page outside the route cannot work in the finished PDF.
-      # Keep its appearance, but remove its destination in the imported copy.
-      # The original PDF remains unchanged.
+    # A link to an omitted page retains its appearance but loses its target.
+    def find_inactive_links(source_pages, selected_pages, preserve_forms:)
       inactive_links = Hash.new { |hash, index| hash[index] = [] }
       all_pages = {}
       source_pages.each_with_index do |(document, index), output_index|
-        page = document.pages[index]
-        annotations = page[:Annots]
+        annotations = document.pages[index][:Annots]
         if annotations
           supported = annotations.respond_to?(:each_with_index) && annotations.each_with_index.all? do |annotation, annotation_index|
             if supported_annotation?(annotation, preserve_forms:, document:,
@@ -64,10 +80,11 @@ module Branching
           raise InvalidRoute, 'A selected PDF page contains unsupported annotations' unless supported
         end
       end
+      inactive_links
+    end
 
-      # Named destinations live in the source catalog, which is not copied
-      # when selected pages are imported. Record their resolved page targets;
-      # replace the names on the imported annotations after all pages exist.
+    # Named destinations are stored in the source catalog, which is not copied.
+    def find_named_links(source_pages, inactive_links)
       named_links = []
       source_pages.each_with_index do |(document, index), output_index|
         (document.pages[index][:Annots] || []).each_with_index do |annotation, annotation_index|
@@ -84,8 +101,10 @@ module Branching
           named_links << [output_index, annotation_index, key, resolved.to_a]
         end
       end
+      named_links
+    end
 
-      source_pages.map(&:first).uniq.each { |document| document.dispatch_message(:complete_objects) }
+    def import_pages(source_pages)
       result = HexaPDF::Document.new
       imported_by_source = Hash.new { |hash, document| hash[document] = [] }
       source_pages.each do |document, index|
@@ -93,6 +112,10 @@ module Branching
         result.pages << imported
         imported_by_source[document] << imported
       end
+      [result, imported_by_source]
+    end
+
+    def remove_inactive_destinations!(result, inactive_links)
       inactive_links.each do |output_index, indexes|
         indexes.each do |annotation_index|
           annotation = result.pages[output_index][:Annots][annotation_index]
@@ -100,6 +123,9 @@ module Branching
           annotation.delete(:A)
         end
       end
+    end
+
+    def restore_named_destinations!(result, source_pages, named_links)
       named_links.each do |output_index, annotation_index, key, destination|
         document = source_pages.fetch(output_index).first
         target = destination.first
@@ -113,23 +139,21 @@ module Branching
         container = key == :D ? annotation[:A] : annotation
         container[key] = [result.pages[target_index], *destination.drop(1)]
       end
-      if preserve_forms
-        imported_by_source.each do |document, imported_pages|
-          result.task(:merge_acro_form, source: document, pages: imported_pages) if document.acro_form
-        end
-        restore_single_source_field_names!(result) if imported_by_source.one?
+    end
+
+    def merge_forms!(result, imported_by_source)
+      imported_by_source.each do |document, imported_pages|
+        result.task(:merge_acro_form, source: document, pages: imported_pages) if document.acro_form
       end
+      restore_single_source_field_names!(result) if imported_by_source.one?
+    end
 
-      # Imported pages can share resources with excluded pages. Remove unused
-      # page XObjects and unreachable objects before writing the first result.
+    def finish_result(result)
+      # Remove unused resources, then check for omitted page objects that a
+      # selected annotation or link may have imported outside the page tree.
+      # Shared streams needed by selected pages remain; this is not a guarantee
+      # that the output contains no hidden content from the source documents.
       result.task(:optimize, prune_page_resources: true, compact: true)
-
-      # A link or annotation can pull an excluded page into the output as an
-      # orphan object even though it is absent from the visible page tree.
-      # Serialize first so deferred imports are present, then fail closed if a
-      # page object exists outside that tree. Selected pages may legitimately
-      # share resources with omitted pages; their streams are preserved when
-      # needed, so this is not a guarantee about hidden PDF content.
       output = StringIO.new
       result.write(output, validate: false)
       output.rewind
