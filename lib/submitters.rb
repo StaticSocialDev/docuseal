@@ -34,7 +34,8 @@ module Submitters
     result = submitters.where(id: ordinary.select(Submitter.arel_table[:id]))
                        .or(submitters.where(id: branched.select(Submitter.arel_table[:id])))
     _, matching_signers = Branching::AnswerSearch.fulltext_matches(
-      Submission.where(id: submitters.select(:submission_id)), SearchEntries.build_tsquery(keyword), signer_scope: submitters
+      Submission.where(id: submitters.select(:submission_id)), SearchEntries.build_tsquery(keyword),
+      signer_scope: submitters
     )
     result.or(submitters.where(id: matching_signers))
   end
@@ -90,7 +91,11 @@ module Submitters
     # cannot satisfy their searches. Preserve native matching for every signer.
     # Value searches must continue to exclude potentially stale branch answers.
     if field_name == 'values'
-      entries = entries.where(record_id: Submitter.where(submission_id: Submission.where(template_page_branching: nil).select(:id)).select(:id))
+      entries = entries.where(
+        record_id: Submitter.where(
+          submission_id: Submission.where(template_page_branching: nil).select(:id)
+        ).select(:id)
+      )
     end
     submitter_ids = entries.limit(keyword.strip.length > 2 ? 500 : 5000).pluck(:record_id)
 

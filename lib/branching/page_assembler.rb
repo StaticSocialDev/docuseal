@@ -63,7 +63,8 @@ module Branching
       source_pages.each_with_index do |(document, index), output_index|
         annotations = document.pages[index][:Annots]
         if annotations
-          supported = annotations.respond_to?(:each_with_index) && annotations.each_with_index.all? do |annotation, annotation_index|
+          supported = annotations.respond_to?(:each_with_index) &&
+                      annotations.each_with_index.all? do |annotation, annotation_index|
             if supported_annotation?(annotation, preserve_forms:, document:,
                                                  selected_pages: selected_pages.fetch(document))
               true

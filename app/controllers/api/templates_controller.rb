@@ -77,7 +77,9 @@ module Api
       end
 
       if conflict
-        return render json: { error: 'The template changed or a branching revision is required; reload before saving.' },
+        return render json: {
+          error: 'The template changed or a branching revision is required; reload before saving.'
+        },
                       status: :conflict
       end
 

@@ -78,8 +78,9 @@ module Submitters
         end
         completion_work_id = BranchCompletionWork.create!(submitter: locked_submitter, is_last:).id
       end
-      current = Branching::RouteLock.with_submitter(submitter.id, edited_field_ids:,
-                                                                  after_validation: finalize) do |locked_submitter, submission|
+      current = Branching::RouteLock.with_submitter(
+        submitter.id, edited_field_ids:, after_validation: finalize
+      ) do |locked_submitter, submission|
         locked_submitter.association(:submission).target = submission
         authorize_branched_update!(locked_submitter, request)
         anchor_ids = submission.template_page_branching.fetch('nodes').values.filter_map do |node|
@@ -121,13 +122,17 @@ module Submitters
                                                                'branch_completion_work_id' => completion_work_id)
           raise 'Completion job was not queued' if job_id.blank?
         rescue StandardError => e
-          Rails.logger.error("Branch completion work #{completion_work_id} enqueue failed: #{e.class}") if post_commit_error
+          Rails.logger.error(
+            "Branch completion work #{completion_work_id} enqueue failed: #{e.class}"
+          ) if post_commit_error
           post_commit_error ||= e
         end
       end
 
       if post_commit_error
-        Rails.logger.error("Branch completion work #{completion_work_id} post-commit action failed: #{post_commit_error.class}")
+        Rails.logger.error(
+          "Branch completion work #{completion_work_id} post-commit action failed: #{post_commit_error.class}"
+        )
         raise CompletionPending, 'Your signature was saved, but processing may be delayed. Please contact the sender.',
               cause: post_commit_error
       end

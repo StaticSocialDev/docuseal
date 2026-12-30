@@ -38,7 +38,8 @@ module Submitters
                       'preferences' => submitter.preferences.except('default_values'),
                       'values' => values,
                       'documents' => documents,
-                      'audit_log_url' => branched ? artifact_urls[:audit] : submitter.submission.audit_log_url(expires_at:),
+                      'audit_log_url' =>
+                        branched ? artifact_urls[:audit] : submitter.submission.audit_log_url(expires_at:),
                       'submission_url' => r.submissions_preview_url(submission.slug, **Docuseal.default_url_options),
                       'template' => submission.template.as_json(
                         only: %i[id name external_id created_at updated_at], methods: %i[folder_name]
@@ -46,7 +47,8 @@ module Submitters
                       'submission' => {
                         'id' => submission.id,
                         'audit_log_url' => branched ? artifact_urls[:audit] : submission.audit_log_url(expires_at:),
-                        'combined_document_url' => branched ? artifact_urls[:combined] : submission.combined_document_url(expires_at:),
+                        'combined_document_url' =>
+                          branched ? artifact_urls[:combined] : submission.combined_document_url(expires_at:),
                         'status' => build_submission_status(submission),
                         'url' => r.submissions_preview_url(submission.slug, **Docuseal.default_url_options),
                         'variables' => (submission.variables || {}).as_json,
@@ -144,7 +146,8 @@ module Submitters
         next [] unless LockEvent.exists?(key: "result_attachments:#{fresh.id}", event_name: :complete)
 
         attachments = fresh.documents_attachments.includes(:blob).to_a
-        next [] unless attachments.one? && attachments.first.metadata['original_uuid'] == Branching::ResultPdf.output_uuid(submission) &&
+        next [] unless attachments.one? &&
+                       attachments.first.metadata['original_uuid'] == Branching::ResultPdf.output_uuid(submission) &&
                        attachments.first.blob&.content_type == 'application/pdf'
 
         attachment = attachments.first
