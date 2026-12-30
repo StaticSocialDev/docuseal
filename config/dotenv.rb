@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'fileutils'
+
 if ENV['RAILS_ENV'] == 'production'
   if Process.uid.zero?
     begin
