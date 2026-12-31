@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/staff_result'
+
 class SubmissionsPreviewDownloadController < ApplicationController
+  include BranchSharedPreviewAccess
+
   skip_before_action :authenticate_user!
   skip_authorization_check
 
@@ -8,6 +12,7 @@ class SubmissionsPreviewDownloadController < ApplicationController
 
   def index
     @submission = Submission.find_by!(slug: params[:submission_slug] || params[:submissions_preview_slug])
+    return branch_index unless @submission.template_page_branching.nil?
 
     last_submitter = @submission.submitters.where.not(completed_at: nil).order(:completed_at).last
 
@@ -37,6 +42,21 @@ class SubmissionsPreviewDownloadController < ApplicationController
   end
 
   private
+
+  def branch_index
+    response.headers['Cache-Control'] = 'private, no-store'
+    combined = params[:combined] == 'true'
+    Branching::StaffResult.call(@submission, combined:,
+                                             authorize: lambda { |submission|
+                                               authorize_branch_shared_download!(submission)
+                                             }) do |_attachment, filename|
+      grant = @submission.signed_id(expires_in: 5.minutes, purpose: :branch_shared_file)
+      render json: [submissions_preview_branch_result_path(@submission.slug, kind: combined ? 'combined' : 'document',
+                                                                             grant:, filename:)]
+    end
+  rescue Branching::InvalidRoute
+    head :not_found
+  end
 
   def respond_with_combined(submitter)
     url = Submitters.build_combined_url(submitter)

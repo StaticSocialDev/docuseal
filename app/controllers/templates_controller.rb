@@ -56,16 +56,30 @@ class TemplatesController < ApplicationController
   end
 
   def update
-    @template.assign_attributes(template_params)
+    attributes = template_params
+    is_name_changed = false
+    conflict = false
 
-    is_name_changed = @template.name_changed?
+    Template.transaction do
+      @template.lock!
+      if (!@template.page_branching.nil? || !attributes[:page_branching].nil?) &&
+         request.headers['X-Branching-Revision'] != Branching::ConvertCheckboxGroup.revision(@template)
+        conflict = true
+        next
+      end
 
-    @template.save!
+      @template.assign_attributes(attributes)
+      is_name_changed = @template.name_changed?
+      @template.save!
+    end
+
+    return render json: { error: 'The template changed; reload before saving' }, status: :conflict if conflict
 
     SearchEntries.enqueue_reindex(@template) if is_name_changed
 
     WebhookUrls.enqueue_events(@template, 'template.updated')
 
+    response.set_header('X-Branching-Revision', Branching::ConvertCheckboxGroup.revision(@template))
     head :ok
   end
 
@@ -102,8 +116,9 @@ class TemplatesController < ApplicationController
 
   def template_params
     params.require(:template).permit(
-      :name,
-      { schema: [[:attachment_uuid, :google_drive_file_id, :name, :dynamic,
+      :name, :page_branching,
+      { page_branching: {},
+        schema: [[:attachment_uuid, :google_drive_file_id, :name, :dynamic,
                   { conditions: [%i[field_uuid value action operation]] }]],
         submitters: [%i[name uuid is_requester linked_to_uuid invite_via_field_uuid
                         invite_by_uuid optional_invite_by_uuid email order]],

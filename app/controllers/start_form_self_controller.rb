@@ -25,13 +25,15 @@ class StartFormSelfController < ApplicationController
       @submitter.assign_attributes(ip: request.remote_ip, ua: request.user_agent)
     end
 
-    @submitter.save!
+    raise ActiveRecord::RecordInvalid, @submitter unless Submitters::StartForm.save_with_branch_readiness(@submitter)
 
     Submitters::StartForm.enqueue_new_submitter_jobs(@submitter) if is_new_record
 
     Submitters::StartForm.assign_start_form_cookie(@submitter, request)
 
     redirect_to submit_form_path(@submitter.slug)
+  rescue Branching::InvalidRoute => e
+    redirect_to template_path(@template), alert: e.message
   end
 
   private

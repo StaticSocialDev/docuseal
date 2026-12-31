@@ -1,0 +1,44 @@
+# Fictional-data preview only. This stack is separate from the existing app.
+# Review deploy/branch-preview.md and discuss the specific server action first.
+services:
+  database:
+    image: postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    environment:
+      POSTGRES_DB: docuseal_branch_preview
+      POSTGRES_USER: preview
+      POSTGRES_PASSWORD: ${DOCUSEAL_PREVIEW_DB_PASSWORD:?Set a random preview-only database password}
+    volumes:
+      - preview_database:/var/lib/postgresql
+    networks:
+      - preview
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U preview -d docuseal_branch_preview"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  app:
+    image: ${DOCUSEAL_PREVIEW_IMAGE:?Set the tested preview image}
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://preview:${DOCUSEAL_PREVIEW_DB_PASSWORD}@database:5432/docuseal_branch_preview
+      SECRET_KEY_BASE: ${DOCUSEAL_PREVIEW_SECRET_KEY_BASE:?Set a random preview-only application secret}
+      ENCRYPTION_SECRET: ${DOCUSEAL_PREVIEW_ENCRYPTION_SECRET:?Set a separate preview-only encryption secret}
+      APP_URL: http://localhost:${DOCUSEAL_PREVIEW_PORT:-13001}
+      DOCUSEAL_BRANCHING_TEST_MODE: 'true'
+      DOCUSEAL_BRANCHING_ISOLATED_PRODUCTION_TEST: 'true'
+      DOCUSEAL_MATCHED_OUTPUTS_TEST_MODE: 'true'
+    volumes:
+      - preview_files:/data/docuseal
+    networks:
+      - preview
+
+networks:
+  preview:
+    internal: true
+
+volumes:
+  preview_database:
+  preview_files:

@@ -34,7 +34,7 @@ class StartFormResubmitController < ApplicationController
 
     if @template.preferences['shared_link_2fa'] == true
       handle_require_2fa(@submitter)
-    elsif @submitter.save
+    elsif Submitters::StartForm.save_with_branch_readiness(@submitter)
       Submitters::StartForm.enqueue_new_submitter_jobs(@submitter) if is_new_record
 
       Submitters::StartForm.assign_start_form_cookie(@submitter, request)
@@ -43,6 +43,9 @@ class StartFormResubmitController < ApplicationController
     else
       render 'start_form/show', status: :unprocessable_content
     end
+  rescue Branching::InvalidRoute => e
+    @error_message = e.message
+    render 'start_form/show', status: :unprocessable_content
   end
 
   private

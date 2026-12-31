@@ -916,20 +916,15 @@ export default {
         headers: { ...this.fetchOptions.headers },
         body: formData
       }).then(async (resp) => {
-        if (!resp.ok) {
-          const data = await resp.json()
-
-          return Promise.reject(new Error(data.error))
-        }
-
-        const attachment = await resp.json()
+        const attachment = await resp.json().catch(() => ({}))
+        if (!resp.ok || !attachment.uuid) throw new Error(attachment.error || this.t('upload_not_confirmed'))
 
         this.$emit('attached', attachment)
         this.$emit('update:model-value', attachment.uuid)
 
         return attachment
       }).catch((error) => {
-        this.remove()
+        alert(this.t('upload_not_confirmed'))
 
         return Promise.reject(error)
       })
@@ -966,6 +961,7 @@ export default {
       }
 
       return new Promise((resolve, reject) => {
+        let uploading = false
         cropCanvasAndExportToPNG(this.$refs.canvas, { errorOnTooSmall: true }).then(async (blob) => {
           const file = new File([blob], 'signature.png', { type: 'image/png' })
 
@@ -991,6 +987,7 @@ export default {
             formData.append('remember_signature', this.rememberSignature)
             formData.append('type', 'signature')
 
+            uploading = true
             return fetch(this.baseUrl + `/s/${this.submitterSlug}/upload`, {
               method: 'POST',
               headers: { ...this.fetchOptions.headers },
@@ -1006,13 +1003,8 @@ export default {
                 return resp
               }
             }).then(async (resp) => {
-              if (resp.status === 422 || resp.status === 500) {
-                const data = await resp.json()
-
-                return Promise.reject(new Error(data.error))
-              }
-
-              const attachment = await resp.json()
+              const attachment = await resp.json().catch(() => ({}))
+              if (!resp.ok || !attachment.uuid) throw new Error(attachment.error || this.t('upload_not_confirmed'))
 
               this.$emit('attached', attachment)
               this.$emit('update:model-value', attachment.uuid)
@@ -1023,6 +1015,11 @@ export default {
             })
           }
         }).catch((error) => {
+          if (uploading) {
+            alert(this.t('upload_not_confirmed'))
+            return reject(error)
+          }
+
           if (this.field.required === true) {
             if (isCanvasBlocked()) {
               alert(this.t('browser_privacy_settings_block_canvas'))

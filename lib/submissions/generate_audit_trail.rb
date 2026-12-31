@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require_relative '../branching/route_lock'
+require_relative '../branching/result_pdf'
+
 module Submissions
   module GenerateAuditTrail
     FONT_SIZE = 9
@@ -31,10 +34,24 @@ module Submissions
     module_function
 
     # rubocop:disable Metrics
-    def call(submission)
+    def call(submission, defer_attachment: false, preparation_id: nil)
+      if defer_attachment && submission.template_page_branching.nil?
+        raise ArgumentError, 'Deferred audit preparation requires a branched submission'
+      end
+      if !defer_attachment && !submission.template_page_branching.nil?
+        return Submissions::EnsureAuditGenerated.call(submission)
+      end
+
+      submission = Submission.find(submission.id) unless submission.template_page_branching.nil?
       account = submission.account
 
-      last_submitter = submission.submitters.select(&:completed_at).max_by(&:completed_at)
+      last_submitter = if submission.template_page_branching.nil?
+                         submission.submitters.select(&:completed_at).max_by(&:completed_at)
+                       else
+                         submission.submitters.select(&:completed_at).max_by do |signer|
+                           [signer.completed_at, signer.id]
+                         end
+                       end
 
       I18n.with_locale(last_submitter.metadata.fetch('lang', account.locale)) do
         document = build_audit_trail(submission)
@@ -59,18 +76,22 @@ module Submissions
           document.write(io)
         end
 
-        ActiveStorage::Attachment.create!(
+        attachment = ActiveStorage::Attachment.new(
           blob: ActiveStorage::Blob.create_and_upload!(
             io: io.tap(&:rewind), filename: "#{I18n.t('audit_log')} - " \
-                                            "#{submission.name || submission.template&.name}.pdf".tr('/', '-')
+                                            "#{submission.name || submission.template&.name}.pdf".tr('/', '-'),
+            metadata: preparation_id ? { 'branch_preparation_id' => preparation_id } : {}
           ),
           name: 'audit_trail',
           record: submission
         )
+        defer_attachment ? attachment : attachment.tap(&:save!)
       end
     end
 
     def build_audit_trail(submission)
+      branch_data = branch_audit_data(submission) unless submission.template_page_branching.nil?
+      submission = branch_data[:submission] if branch_data
       account = submission.account
       verify_url = Rails.application.routes.url_helpers.settings_esign_url(
         **Docuseal.default_url_options, host: ENV.fetch('EMAIL_HOST', Docuseal.default_url_options[:host])
@@ -121,7 +142,14 @@ module Submissions
                                                                AccountConfig::WITH_AUDIT_SENDER_KEY,
                                                                AccountConfig::WITH_SUBMITTER_TIMEZONE_KEY])
 
-      last_submitter = submission.submitters.select(&:completed_at).max_by(&:completed_at)
+      last_submitter = if branch_data
+                         submission.submitters.select(&:completed_at).max_by do |signer|
+                           [signer.completed_at, signer.id]
+                         end
+                       else
+                         submission.submitters.select(&:completed_at).max_by(&:completed_at)
+                       end
+      Submissions::EnsureResultGenerated.call(last_submitter) if branch_data
 
       with_signature_id = configs.find { |c| c.key == AccountConfig::WITH_SIGNATURE_ID }&.value == true
       with_file_links = configs.find { |c| c.key == AccountConfig::WITH_FILE_LINKS_KEY }&.value == true
@@ -207,16 +235,29 @@ module Submissions
 
       composer.draw_box(divider)
 
-      documents_data = select_attachments(last_submitter).map do |document|
-        original_documents = submission.schema_documents.select do |e|
-          e.uuid == (document.metadata['original_uuid'] || document.uuid)
-        end.presence
+      result_documents = select_attachments(last_submitter)
+      if branch_data && !(result_documents.one? &&
+                          result_documents.first.metadata['original_uuid'] == Branching::ResultPdf.output_uuid(submission))
+        raise Branching::InvalidRoute, 'The selected-path result is unavailable for audit'
+      end
 
-        original_documents ||= submission.template.documents.select do |e|
-          e.image? && submission.template_schema.any? do |item|
-            item['attachment_uuid'] == e.uuid
-          end
-        end
+      documents_data = result_documents.map do |document|
+        original_documents = if branch_data
+                               branch_data[:documents]
+                             else
+                               submission.schema_documents.select do |e|
+                                 e.uuid == (document.metadata['original_uuid'] || document.uuid)
+                               end.presence || submission.template.documents.select do |e|
+                                 e.image? && submission.template_schema.any? do |item|
+                                   item['attachment_uuid'] == e.uuid
+                                 end
+                               end
+                             end
+        original_checksums = if branch_data
+                               original_documents.map { |d| Base64.urlsafe_encode64(Digest::SHA256.digest(d.download)) }
+                             else
+                               original_documents.map { |d| d.metadata['sha256'] || d.checksum }.first(CHECKSUM_LIMIT)
+                             end
 
         [
           composer.document.layout.formatted_text_box(
@@ -225,7 +266,7 @@ module Submissions
           composer.document.layout.formatted_text_box(
             [
               { text: "#{I18n.t('original_sha256')}:\n", font: [FONT_NAME, { variant: :bold }] },
-              original_documents.map { |d| d.metadata['sha256'] || d.checksum }.first(CHECKSUM_LIMIT).join("\n"),
+              original_checksums.join("\n"),
               "\n",
               { text: "#{I18n.t('result_sha256')}:\n", font: [FONT_NAME, { variant: :bold }] },
               document.metadata['sha256'] || document.checksum,
@@ -241,6 +282,17 @@ module Submissions
       if documents_data.present?
         composer.table(documents_data, cell_style: { padding: [0, 0, 20, 0], border: { width: 0 } })
 
+        composer.draw_box(divider)
+      end
+
+      if branch_data
+        composer.text(I18n.t('selected_document_pages', default: 'Selected document pages'),
+                      font_size: 12, padding: [10, 0, 8, 0])
+        branch_data[:pages].each_with_index do |page, index|
+          document = branch_data[:documents_by_uuid].fetch(page['attachment_uuid'])
+          label = "#{index + 1}. #{document.filename} - #{I18n.t('page')} #{page['page'] + 1}"
+          composer.text(TextUtils.maybe_rtl_reverse(label), padding: [0, 0, 3, 0])
+        end
         composer.draw_box(divider)
       end
 
@@ -325,6 +377,7 @@ module Submissions
           submitter_field_counters[field['type']] += 1
 
           next if field['submitter_uuid'] != submitter.uuid
+          next if branch_data && field['areas'].present? && !branch_data[:state]['areas_by_field'].key?(field['uuid'])
 
           value = submitter.values[field['uuid']]
 
@@ -347,6 +400,7 @@ module Submissions
 
           next if field['submitter_uuid'] != submitter.uuid
           next if field['type'] == 'heading' || field['type'] == 'strikethrough'
+          next if branch_data && field['areas'].present? && !branch_data[:state]['areas_by_field'].key?(field['uuid'])
           next if !with_audit_values && !field['type'].in?(%w[signature initials])
           next if skip_grouped_field_uuids[field['uuid']]
 
@@ -542,6 +596,30 @@ module Submissions
       composer.table(events_data, cell_style: { padding: [0, 0, 12, 0], border: { width: 0 } }) if events_data.present?
 
       composer.document
+    end
+
+    # Snapshot the locked route and source attachments before reading PDF bytes.
+    def branch_audit_data(submission)
+      Submission.transaction do
+        locked = Submission.lock.find(submission.id)
+        raise Branching::InvalidRoute, 'The branched submission is not complete' unless locked.completed_at?
+        raise Branching::InvalidRoute, 'The selected route is not locked' if locked.branching_locked_route.nil?
+
+        state = Branching::RouteLock.read_state(locked)
+        raise Branching::InvalidRoute, 'The selected route is incomplete' if state['pending_field']
+
+        pages = state.fetch('pages').deep_dup
+        ids = pages.map { |page| page.fetch('attachment_uuid') }.uniq
+        documents_by_uuid = locked.schema_documents.where(uuid: ids).preload(:blob).index_by(&:uuid)
+        unless documents_by_uuid.size == ids.size
+          raise Branching::InvalidRoute,
+                'A selected source document is unavailable'
+        end
+
+        { submission: locked, state:, pages:, documents: ids.map do |id|
+          documents_by_uuid.fetch(id)
+        end, documents_by_uuid: }
+      end
     end
 
     def sign_reason

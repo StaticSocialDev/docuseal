@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require_relative '../branching/anchor_readiness'
+require_relative '../branching/initialize_completed'
+
 module Submissions
   module CreateFromSubmitters
     BaseError = Class.new(StandardError)
@@ -10,99 +13,115 @@ module Submissions
 
     # rubocop:disable Metrics
     def call(template:, user:, submissions_attrs:, source:, submitters_order:, params: {}, with_template: true,
-             new_fields: nil)
+             new_fields: nil, branch_prepare: nil)
       preferences = Submitters.normalize_preferences(user.account, user, params)
 
-      submissions = Array.wrap(submissions_attrs).filter_map do |attrs|
-        submission_preferences = Submitters.normalize_preferences(user.account, user, attrs)
-        submission_preferences = preferences.merge(submission_preferences)
-
-        set_submission_preferences = submission_preferences.slice('send_email', 'bcc_completed')
-        set_submission_preferences['send_email'] = true if params['send_completed_email']
-        expire_at = attrs[:expire_at] || Templates.build_default_expire_at(template)
-
-        submission = template.submissions.new(
-          created_by_user: user, source:,
-          account_id: user.account_id,
-          preferences: set_submission_preferences,
-          name: with_template ? attrs[:name] : (attrs[:name].presence || template.name),
-          variables: attrs[:variables] || {},
-          expire_at:,
-          template_submitters: [], submitters_order:
-        )
-
-        template_submitters = template.submitters.deep_dup
-
-        attrs[:submitters].each_with_index do |submitter_attrs, index|
-          if submitter_attrs[:roles].present? && submitter_attrs[:roles].size > 1
-            template_submitter, template_submitters, submission.template_fields =
-              merge_submitters_and_fields(submitter_attrs, template_submitters,
-                                          submission.template_fields || submission.template.fields)
-
-            submission.template_schema = submission.template.schema if submission.template_schema.blank?
-
-            uuid = template_submitter['uuid']
-          else
-            if submitter_attrs[:roles].present? && submitter_attrs[:roles].size == 1
-              submitter_attrs[:role] = submitter_attrs[:roles].first
-            end
-
-            uuid = find_submitter_uuid(template_submitters, submitter_attrs, index)
-
-            next if uuid.blank?
-            next if submitter_attrs.slice('email', 'phone', 'name').compact_blank.blank?
-
-            submission.template_fields = submission.template.fields if submitter_attrs[:completed].present? &&
-                                                                       submission.template_fields.blank?
-
-            template_submitter = template_submitters.find { |e| e['uuid'] == uuid }
+      build_batch = lambda do
+        Array.wrap(submissions_attrs).filter_map do |attrs|
+          if template.page_branching && branch_prepare.nil? && attrs[:submitters].any? do |submitter|
+            submitter[:completed].present?
+          end
+            raise Branching::InvalidRoute, 'Create the branching request before completing its recipients'
           end
 
-          raise BaseError, 'Invalid submitter params' unless template_submitter
+          submission_preferences = Submitters.normalize_preferences(user.account, user, attrs)
+          submission_preferences = preferences.merge(submission_preferences)
 
-          template_submitter = template_submitter.except('optional_invite_by_uuid', 'invite_by_uuid',
-                                                         'invite_via_field_uuid')
+          set_submission_preferences = submission_preferences.slice('send_email', 'bcc_completed')
+          set_submission_preferences['send_email'] = true if params['send_completed_email']
+          expire_at = attrs[:expire_at] || Templates.build_default_expire_at(template)
 
-          template_submitter['order'] = submitter_attrs['order'] if submitter_attrs['order'].present?
+          submission = template.submissions.new(
+            created_by_user: user, source:,
+            account_id: user.account_id,
+            preferences: set_submission_preferences,
+            name: with_template ? attrs[:name] : (attrs[:name].presence || template.name),
+            variables: attrs[:variables] || {},
+            expire_at:,
+            template_submitters: [], submitters_order:
+          )
 
-          submission.template_submitters << template_submitter
+          template_submitters = template.submitters.deep_dup
 
-          is_order_sent = submitters_order == 'random' ||
-                          (template_submitter['order'] || submitter_attrs[:index] || index).zero?
+          attrs[:submitters].each_with_index do |submitter_attrs, index|
+            if submitter_attrs[:roles].present? && submitter_attrs[:roles].size > 1
+              template_submitter, template_submitters, submission.template_fields =
+                merge_submitters_and_fields(submitter_attrs, template_submitters,
+                                            submission.template_fields || submission.template.fields)
 
-          build_submitter(submission:, attrs: submitter_attrs,
-                          uuid:, is_order_sent:, user:, params:,
-                          preferences: preferences.merge(submission_preferences))
+              submission.template_schema = submission.template.schema if submission.template_schema.blank?
+
+              uuid = template_submitter['uuid']
+            else
+              if submitter_attrs[:roles].present? && submitter_attrs[:roles].size == 1
+                submitter_attrs[:role] = submitter_attrs[:roles].first
+              end
+
+              uuid = find_submitter_uuid(template_submitters, submitter_attrs, index)
+
+              next if uuid.blank?
+              next if submitter_attrs.slice('email', 'phone', 'name').compact_blank.blank?
+
+              submission.template_fields = submission.template.fields if submitter_attrs[:completed].present? &&
+                                                                         submission.template_fields.blank?
+
+              template_submitter = template_submitters.find { |e| e['uuid'] == uuid }
+            end
+
+            raise BaseError, 'Invalid submitter params' unless template_submitter
+
+            template_submitter = template_submitter.except('optional_invite_by_uuid', 'invite_by_uuid',
+                                                           'invite_via_field_uuid')
+
+            template_submitter['order'] = submitter_attrs['order'] if submitter_attrs['order'].present?
+
+            submission.template_submitters << template_submitter
+
+            is_order_sent = submitters_order == 'random' ||
+                            (template_submitter['order'] || submitter_attrs[:index] || index).zero?
+
+            build_submitter(submission:, attrs: submitter_attrs,
+                            uuid:, is_order_sent:, user:, params:,
+                            preferences: preferences.merge(submission_preferences))
+          end
+
+          maybe_set_dynamic_documents(submission)
+          maybe_set_template_fields(submission, attrs[:submitters], with_template:, new_fields:)
+
+          if submission.submitters.size > template.submitters.size
+            raise BaseError, 'Defined more signing parties than in template'
+          end
+
+          if template.preferences['validate_unique_submitters'] == true
+            submission_emails = submission.submitters.filter_map(&:email)
+
+            raise BaseError, 'Recipient emails should differ' if submission_emails.uniq.size != submission_emails.size
+          end
+
+          next if submission.submitters.blank?
+
+          maybe_add_invite_submitters(submission, template, attrs[:submitters])
+
+          maybe_add_cc_submitters(submission, params[:cc_recipients],
+                                  submitters_order:, user:, params:,
+                                  preferences: preferences.merge(submission_preferences))
+
+          assign_submitters_is_viewer(submission)
+
+          submission.capture_page_branching_snapshot(template) unless with_template
+          submission.template = nil unless with_template
+
+          submission.save!
+          unless submission.template_page_branching.nil?
+            branch_prepare&.call(submission)
+            Branching::AnchorReadiness.call(submission)
+            Branching::InitializeCompleted.call(submission)
+          end
+          submission
         end
-
-        maybe_set_dynamic_documents(submission)
-        maybe_set_template_fields(submission, attrs[:submitters], with_template:, new_fields:)
-
-        if submission.submitters.size > template.submitters.size
-          raise BaseError, 'Defined more signing parties than in template'
-        end
-
-        if template.preferences['validate_unique_submitters'] == true
-          submission_emails = submission.submitters.filter_map(&:email)
-
-          raise BaseError, 'Recipient emails should differ' if submission_emails.uniq.size != submission_emails.size
-        end
-
-        next if submission.submitters.blank?
-
-        maybe_add_invite_submitters(submission, template, attrs[:submitters])
-
-        maybe_add_cc_submitters(submission, params[:cc_recipients],
-                                submitters_order:, user:, params:,
-                                preferences: preferences.merge(submission_preferences))
-
-        assign_submitters_is_viewer(submission)
-
-        submission.template = nil unless with_template
-
-        submission.tap(&:save!)
       end
 
+      submissions = Submissions.with_branch_batch(template, &build_batch)
       maybe_enqueue_expire_at(submissions)
 
       submissions

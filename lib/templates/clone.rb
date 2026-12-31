@@ -22,11 +22,12 @@ module Templates
         template.folder = author.account.default_template_folder
       end
 
-      template.submitters, template.fields, template.schema, template.preferences =
+      template.submitters, template.fields, template.schema, template.preferences, field_uuids =
         update_submitters_and_fields_and_schema(original_template.submitters.deep_dup,
                                                 original_template.fields.deep_dup,
                                                 original_template.schema.deep_dup,
                                                 original_template.preferences.deep_dup)
+      template.page_branching = Branching::Remap.field_ids(original_template.page_branching, field_uuids)
 
       if name.present? && template.schema.size == 1 &&
          original_template.schema.first['name'] == original_template.name &&
@@ -104,7 +105,7 @@ module Templates
         end
       end
 
-      [cloned_submitters, cloned_fields, cloned_schema, cloned_preferences]
+      [cloned_submitters, cloned_fields, cloned_schema, cloned_preferences, field_uuids_replacements]
     end
     # rubocop:enable Metrics
   end

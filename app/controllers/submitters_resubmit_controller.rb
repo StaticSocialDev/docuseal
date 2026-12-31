@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/anchor_readiness'
+
 class SubmittersResubmitController < ApplicationController
   load_and_authorize_resource :submitter, parent: false
 
@@ -9,8 +11,11 @@ class SubmittersResubmitController < ApplicationController
                                                                   @submitter.completed_at < 1.month.ago
 
     submission = @submitter.account.submissions.new(created_by_user: current_user,
+                                                    preserve_page_branching_snapshot: true,
+                                                    page_branching_source_submission: @submitter.submission,
                                                     submitters_order: :preserved,
                                                     **@submitter.submission.slice(:template_fields,
+                                                                                  :template_page_branching,
                                                                                   :account_id,
                                                                                   :name,
                                                                                   :template_id,
@@ -29,13 +34,23 @@ class SubmittersResubmitController < ApplicationController
       @new_submitter ||= new_submitter
     end
 
-    submission.save!
+    persist = lambda do
+      submission.save!
+      Branching::AnchorReadiness.call(submission) unless submission.template_page_branching.nil?
 
-    @submitter.submission.documents_attachments.each do |attachment|
-      submission.documents_attachments.create!(uuid: attachment.uuid, blob_id: attachment.blob_id)
+      @submitter.submission.documents_attachments.each do |attachment|
+        submission.documents_attachments.create!(uuid: attachment.uuid, blob_id: attachment.blob_id)
+      end
+    end
+    if submission.template_page_branching.nil?
+      persist.call
+    else
+      Submission.transaction { persist.call }
     end
 
     redirect_to submit_form_path(slug: @new_submitter.slug)
+  rescue Branching::InvalidRoute => e
+    redirect_to submit_form_path(slug: @submitter.slug), alert: e.message
   end
 
   private

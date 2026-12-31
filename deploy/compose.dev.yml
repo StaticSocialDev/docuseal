@@ -1,0 +1,21 @@
+# Isolated development only. The env file and data directory belong outside the
+# repository and must contain fictional data. Review deploy/README.md first.
+services:
+  app:
+    image: ${DOCUSEAL_DEV_IMAGE:?Set DOCUSEAL_DEV_IMAGE to a versioned development image}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:${DOCUSEAL_DEV_PORT:-13000}:3000"
+    environment:
+      DATABASE_URL: ${DOCUSEAL_DEV_DATABASE_URL:?Set the Neon development database URL}
+      SECRET_KEY_BASE: ${DOCUSEAL_DEV_SECRET_KEY_BASE:?Set a stable development secret}
+      ENCRYPTION_SECRET: ${DOCUSEAL_DEV_ENCRYPTION_SECRET:?Set a stable development encryption secret}
+      APP_URL: http://localhost:${DOCUSEAL_DEV_PORT:-13000}
+    volumes:
+      - type: bind
+        source: ${DOCUSEAL_DEV_DATA_DIR:?Set an absolute development data directory outside the repository}
+        target: /data/docuseal
+        bind:
+          create_host_path: false

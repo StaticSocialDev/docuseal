@@ -1,4 +1,11 @@
 <template>
+  <div
+    role="status"
+    aria-live="polite"
+    class="sr-only"
+  >
+    {{ isSubmitting ? t('saving') : (isFileUploading ? t('uploading_file') : '') }}
+  </div>
   <Teleport
     v-if="withAccessibilityAreas === null && !isAccessibilityMode"
     to="#sr_only_content"
@@ -42,8 +49,9 @@
     :with-label="withFieldLabels && !isAnonymousChecboxes && showFieldNames"
     :scroll-padding="scrollPadding"
     :attachments-index="attachmentsIndex"
+    :is-submitting="isSubmitting || isFileUploading"
     :filled-fields-index="filledFieldsIndex"
-    @focus-step="[saveStep(), currentField.type !== 'checkbox' ? isFormVisible = true : '', goToStep($event, false, true)]"
+    @focus-step="saveAndGoToStep($event, false, true, true)"
   />
   <FieldAreas
     v-if="!withAccessibilityAreas && !isAccessibilityMode"
@@ -52,13 +60,14 @@
     :values="values"
     :with-field-placeholder="withFieldPlaceholder"
     :submitter="submitter"
+    :submittable="!isSubmitting && !isFileUploading"
     :scroll-el="scrollEl"
     :with-signature-id="withSignatureId"
     :attachments-index="attachmentsIndex"
     :with-label="withFieldLabels && !isAnonymousChecboxes && showFieldNames"
     :current-step="currentStepFields"
     :scroll-padding="scrollPadding"
-    @focus-step="[saveStep(), currentField.type !== 'checkbox' ? isFormVisible = true : '', goToStep($event, false, true)]"
+    @focus-step="saveAndGoToStep($event, false, true, true)"
   />
   <FieldAreas
     v-if="!withAccessibilityAreas && !isAccessibilityMode"
@@ -100,7 +109,7 @@
       type="submit"
       name="completed"
       value="true"
-      :disabled="isSubmittingComplete"
+      :disabled="isSubmittingComplete || isFileUploading"
     >
       <span class="flex items-center">
         <IconInnerShadowTop
@@ -125,7 +134,7 @@
       type="submit"
       name="completed"
       value="true"
-      :disabled="isSubmittingComplete"
+      :disabled="isSubmittingComplete || isFileUploading"
     >
       <span class="flex items-center">
         <IconInnerShadowTop
@@ -189,6 +198,7 @@
     v-if="currentField"
     v-show="isFormVisible"
     id="form_container"
+    :inert="isSubmitting || isFileUploading"
     class="shadow-md bg-base-100 absolute bottom-0 w-full border-base-200 border p-4 rounded form-container overflow-hidden"
     :class="{ 'md:bottom-4': isBreakpointMd }"
     :style="{ backgroundColor: backgroundColor }"
@@ -687,7 +697,7 @@
               :aria-current="index === currentStep ? 'step' : undefined"
               class="inline border border-base-300 h-3 w-3 rounded-full mx-1 mt-1 p-0"
               :class="{ 'bg-base-300 steps-progress-current': index === currentStep, 'bg-base-content': (index < currentStep && stepFields[index].every((f) => !f.required || ![null, undefined, ''].includes(values[f.uuid]))) || isCompleted, 'bg-white': index > currentStep }"
-              @click="isCompleted ? '' : [saveStep(), goToStep(index, true)]"
+              @click="!isCompleted && saveAndGoToStep(index, true)"
             />
           </template>
         </div>
@@ -793,6 +803,7 @@ export default {
       fetchOptions: this.fetchOptions,
       scrollIntoArea: this.scrollIntoArea,
       scrollIntoField: this.scrollIntoField,
+      setFileUploadPending: (pending) => { this.isFileUploading = pending },
       t: this.t
     }
   },
@@ -870,6 +881,16 @@ export default {
       type: Array,
       required: false,
       default: () => []
+    },
+    branchAnchorIds: {
+      type: Array,
+      required: false,
+      default: () => []
+    },
+    branchPending: {
+      type: String,
+      required: false,
+      default: ''
     },
     attachments: {
       type: Array,
@@ -1116,7 +1137,9 @@ export default {
       phoneVerifiedValues: {},
       orientation: screen?.orientation?.type,
       isSubmitting: false,
+      isFileUploading: false,
       isSubmittingComplete: false,
+      pendingAreaFieldIds: [],
       submittedValues: {},
       isFormStarted: false,
       recalculateButtonDisabledKey: '',
@@ -1172,10 +1195,18 @@ export default {
     },
     showCompleteButton () {
       return this.completeButtonContainer && !this.isCompleted && !this.isInvite && this.isFormStarted &&
+        !this.branchPending && !this.branchChoiceNeedsRefresh &&
         !this.stepFields.find((fields) => fields.some((f) => f.required && isEmpty(this.submittedValues[f.uuid])))
     },
+    branchChoiceNeedsRefresh () {
+      const field = this.currentField
+      return !!field && this.branchAnchorIds.includes(field.uuid) &&
+        (this.branchPending === field.uuid || this.values[field.uuid] !== this.submittedValues[field.uuid])
+    },
     submitButtonText () {
-      if (this.alwaysMinimize) {
+      if (this.branchChoiceNeedsRefresh) {
+        return this.t('next')
+      } else if (this.alwaysMinimize) {
         return this.t('submit')
       } else if (!this.onlyRequiredFields && this.stepFields.length === this.currentStep + 1) {
         if (this.currentField.type === 'signature') {
@@ -1264,6 +1295,7 @@ export default {
       }
     },
     isButtonDisabled () {
+      if (this.isFileUploading) return true
       if (this.recalculateButtonDisabledKey) {
         return this.isSubmitting ||
         (this.currentField.required && ['image', 'file', 'multiple'].includes(this.currentField.type) && !this.values[this.currentField.uuid]?.length) ||
@@ -1384,11 +1416,15 @@ export default {
       handler (value) {
         this.$nextTick(() => {
           const root = this.$root.$el.parentNode.getRootNode()
+          const branchPages = [...root.querySelectorAll('[data-branch-document]')]
 
           for (const key in value) {
-            const doc = root.querySelector(`[id="document-${key}"`)
+            const pages = branchPages.filter((page) => page.dataset.branchDocument === key)
+            const doc = root.getElementById(`document-${key}`)
 
-            if (doc) {
+            if (pages.length) {
+              pages.forEach((page) => page.classList.toggle('hidden', !value[key]))
+            } else if (doc) {
               doc.classList.toggle('hidden', !value[key])
             }
           }
@@ -1572,6 +1608,8 @@ export default {
       return cache[cacheKey]
     },
     checkFieldCondition (condition, cache = {}) {
+      if (condition.action === 'branch_constant') return condition.value === true
+
       const field = this.fieldsUuidIndex[condition.field_uuid]
 
       if (['not_empty', 'checked', 'equal', 'contains', 'greater_than', 'less_than'].includes(condition.action) && field && !this.checkFieldConditions(field, cache)) {
@@ -1719,6 +1757,7 @@ export default {
       }
     },
     goToStep (stepIndex, scrollToArea = false, clickUpload = false) {
+      if (this.isFileUploading) return
       this.isInvite = false
       this.currentStep = stepIndex
       this.showFillAllRequiredFields = false
@@ -1743,13 +1782,95 @@ export default {
         }
       })
     },
-    saveStep (formData) {
+    async savePendingAreaValues (currentFieldUuids) {
+      // Clicking a checkbox or radio on the PDF updates its value before the
+      // previous step is saved. If that save fails, keep the visible choice
+      // and retry it on the next successful navigation or before completion.
+      const fields = this.stepFields.flat()
+      const isAnchor = (uuid) => (this.branchAnchorIds || []).includes(uuid)
+      const pendingFields = this.pendingAreaFieldIds.filter((uuid) => !currentFieldUuids.includes(uuid) || isAnchor(uuid)).map((uuid) => {
+        const field = fields.find((item) => item.uuid === uuid)
+        if (!field) throw new Error('An unsaved choice is no longer available on this path')
+        return field
+      }).sort((a, b) => Number(isAnchor(a.uuid)) - Number(isAnchor(b.uuid)))
+
+      while (pendingFields.length) {
+        const first = pendingFields.shift()
+        // Saving an anchor can refresh the document. Submit all pending
+        // anchors together so the refresh cannot discard a later choice.
+        const group = isAnchor(first.uuid) ? [first, ...pendingFields.splice(0)] : [first]
+        const values = group.map((field) => {
+          const value = this.values[field.uuid]
+          return [field, Array.isArray(value) ? [...value] : value]
+        }).filter(([field, value]) => {
+          if (JSON.stringify(value) !== JSON.stringify(this.submittedValues[field.uuid])) return true
+          this.pendingAreaFieldIds = this.pendingAreaFieldIds.filter((uuid) => uuid !== field.uuid)
+          return false
+        })
+        if (!values.length) continue
+
+        const data = new FormData()
+        data.append('authenticity_token', this.authenticityToken)
+        data.append('_method', 'put')
+
+        values.forEach(([field, sentValue]) => {
+          if (field.type === 'checkbox') {
+            data.append('cast_boolean', 'true')
+            data.append(`values[${field.uuid}]`, String(!!sentValue))
+          } else if (field.type === 'multiple') {
+            const selected = Array.isArray(sentValue) ? sentValue : []
+            // The empty item tells the server to clear an existing selection.
+            data.append(`values[${field.uuid}][]`, '')
+            selected.forEach((item) => data.append(`values[${field.uuid}][]`, item))
+          } else {
+            data.append(`values[${field.uuid}]`, sentValue ?? '')
+          }
+        })
+
+        const response = await fetch(this.baseUrl + this.submitPath, {
+          method: 'POST', body: data, ...this.fetchOptions
+        })
+        if (response.redirected) throw new Error('Signing save was redirected')
+        if (response.status !== 200) return response
+
+        let changedDuringSave = false
+        values.forEach(([field, sentValue]) => {
+          this.submittedValues[field.uuid] = sentValue
+          if (JSON.stringify(this.values[field.uuid]) === JSON.stringify(sentValue)) {
+            this.pendingAreaFieldIds = this.pendingAreaFieldIds.filter((uuid) => uuid !== field.uuid)
+          } else {
+            changedDuringSave = true
+          }
+        })
+        // A later edit is still pending; do not navigate or complete until
+        // that newer value has also been acknowledged by the server.
+        if (changedDuringSave) throw new Error('A choice changed while it was being saved')
+        if (response.headers.get('X-Branch-Refresh') === '1') {
+          window.location.reload()
+          return response
+        }
+      }
+
+      return null
+    },
+    rememberChangedAreaValues (stepIndex, currentFieldUuids) {
+      for (const field of (this.stepFields[stepIndex] || [])) {
+        if (currentFieldUuids.includes(field.uuid) || !['checkbox', 'radio', 'multiple'].includes(field.type)) continue
+        if (JSON.stringify(this.values[field.uuid]) === JSON.stringify(this.submittedValues[field.uuid])) continue
+        if (!this.pendingAreaFieldIds.includes(field.uuid)) this.pendingAreaFieldIds.push(field.uuid)
+      }
+    },
+    async saveStep (formData) {
       if (!formData && !this.$refs.form) {
         return
       }
 
       const currentFieldUuids = this.currentStepFields.map((f) => f.uuid)
       const currentFieldType = this.currentField.type
+      const sentValues = Object.fromEntries(currentFieldUuids.map((fieldUuid) => {
+        const value = this.values[fieldUuid]
+        return [fieldUuid, Array.isArray(value) ? [...value] : value]
+      }))
 
       if (!formData && !this.$refs.form.checkValidity() && currentFieldUuids.every((fieldUuid) => isEmpty(this.submittedValues[fieldUuid]) || !isEmpty(this.values[fieldUuid]))) {
         return
@@ -1764,24 +1885,126 @@ export default {
       } else if (this.isCompleted) {
         return Promise.resolve({})
       } else {
-        return fetch(this.baseUrl + this.submitPath, {
+        const completing = formData?.get('completed') === 'true'
+        const flushFirst = completing || currentFieldUuids.some((uuid) => (this.branchAnchorIds || []).includes(uuid))
+        if (flushFirst) {
+          const pendingAnchorWillChange = this.pendingAreaFieldIds.some((uuid) => {
+            return (this.branchAnchorIds || []).includes(uuid) &&
+              JSON.stringify(this.values[uuid]) !== JSON.stringify(this.submittedValues[uuid])
+          })
+          const currentChanged = currentFieldUuids.some((uuid) => {
+            return JSON.stringify(sentValues[uuid]) !== JSON.stringify(this.submittedValues[uuid])
+          })
+          if (completing && pendingAnchorWillChange && currentChanged &&
+              !currentFieldUuids.some((uuid) => (this.branchAnchorIds || []).includes(uuid))) {
+            // A pending anchor will refresh the page before completion. Save
+            // the current field as a draft first so that refresh does not
+            // discard the signature or other last-step input.
+            const draft = new FormData()
+            formData.forEach((value, key) => { if (key !== 'completed') draft.append(key, value) })
+            const draftResponse = await fetch(this.baseUrl + this.submitPath, {
+              method: 'POST', body: draft, ...this.fetchOptions
+            })
+            if (draftResponse.redirected) throw new Error('Signing save was redirected')
+            if (draftResponse.status !== 200) return draftResponse
+            currentFieldUuids.forEach((uuid) => { this.submittedValues[uuid] = sentValues[uuid] })
+            if (currentFieldUuids.some((uuid) => JSON.stringify(this.values[uuid]) !== JSON.stringify(sentValues[uuid]))) {
+              throw new Error('A choice changed while it was being saved')
+            }
+            if (draftResponse.headers.get('X-Branch-Refresh') === '1') {
+              window.location.reload()
+              return draftResponse
+            }
+          }
+          if (this.pendingAreaFieldIds.length) {
+            currentFieldUuids.forEach((uuid) => {
+              if ((this.branchAnchorIds || []).includes(uuid) &&
+                  JSON.stringify(this.values[uuid]) !== JSON.stringify(this.submittedValues[uuid]) &&
+                  !this.pendingAreaFieldIds.includes(uuid)) this.pendingAreaFieldIds.push(uuid)
+            })
+          }
+          const pendingResponse = await this.savePendingAreaValues(currentFieldUuids)
+          if (pendingResponse) return pendingResponse
+        }
+
+        const response = await fetch(this.baseUrl + this.submitPath, {
           method: 'POST',
           body: formData || new FormData(this.$refs.form),
           ...this.fetchOptions
-        }).then((response) => {
-          if (response.status === 200) {
-            currentFieldUuids.forEach((fieldUuid) => {
-              this.submittedValues[fieldUuid] = this.values[fieldUuid]
-
-              if (currentFieldType === 'phone') {
-                this.phoneVerifiedValues[fieldUuid] = this.values[fieldUuid]
-              }
-            })
-          }
-
-          return response
         })
+        // A redirect may end at an HTML login or maintenance page with a
+        // 200 status, even though the signing update was never saved.
+        if (response.redirected) throw new Error('Signing save was redirected')
+
+        if (response.status === 200 && response.headers.get('X-Branch-Refresh') === '1') {
+          window.location.reload()
+          return response
+        }
+
+        if (response.status === 200) {
+          currentFieldUuids.forEach((fieldUuid) => {
+            this.submittedValues[fieldUuid] = sentValues[fieldUuid]
+
+            if (currentFieldType === 'phone') {
+              this.phoneVerifiedValues[fieldUuid] = sentValues[fieldUuid]
+            }
+          })
+          this.pendingAreaFieldIds = this.pendingAreaFieldIds.filter((uuid) => {
+            return !currentFieldUuids.includes(uuid) || JSON.stringify(this.values[uuid]) !== JSON.stringify(sentValues[uuid])
+          })
+        }
+
+        if (response.status === 200 && !flushFirst) {
+          const pendingResponse = await this.savePendingAreaValues(currentFieldUuids)
+          if (pendingResponse) return pendingResponse
+        }
+
+        return response
       }
+    },
+    async saveAndGoToStep (stepIndex, scrollToArea = false, clickUpload = false, showForm = false) {
+      if (this.isSubmitting || this.isFileUploading) return
+
+      const currentFieldUuids = this.currentStepFields.map((field) => field.uuid)
+      const dirtyAnchor = (uuid) => (this.branchAnchorIds || []).includes(uuid) &&
+        JSON.stringify(this.values[uuid]) !== JSON.stringify(this.submittedValues[uuid])
+      // A PDF-area click can change its target before the current anchor is
+      // saved. Preserve that choice before an anchor save reloads the page.
+      if (showForm && [...currentFieldUuids, ...this.pendingAreaFieldIds].some(dirtyAnchor)) {
+        this.rememberChangedAreaValues(stepIndex, currentFieldUuids)
+      }
+      this.isSubmitting = true
+      let restoreFocus = true
+      try {
+        const response = await this.saveStep()
+        if (response?.status === 200 && response.headers?.get('X-Branch-Refresh') === '1') return
+
+        if (typeof response?.status === 'number' && response.status !== 200) {
+          if (showForm) this.rememberChangedAreaValues(stepIndex, currentFieldUuids)
+          const data = await response.json().catch(() => ({}))
+          alert(data.error || this.t('save_not_confirmed'))
+          return
+        }
+
+        if (showForm && this.currentField.type !== 'checkbox') this.isFormVisible = true
+        this.isSubmitting = false
+        restoreFocus = false
+        this.goToStep(stepIndex, scrollToArea, clickUpload)
+      } catch (error) {
+        if (showForm) this.rememberChangedAreaValues(stepIndex, currentFieldUuids)
+        console.error(error)
+        alert(this.t('save_not_confirmed'))
+      } finally {
+        this.isSubmitting = false
+        if (restoreFocus) this.focusCurrentInput()
+      }
+    },
+    focusCurrentInput () {
+      this.$nextTick(() => {
+        if (!this.isSubmitting && !this.isCompleted) {
+          this.$refs.form?.querySelector('input[type="date"], input[type="number"], input[type="text"], input[type="tel"], textarea, select')?.focus()
+        }
+      })
     },
     scrollIntoField (field) {
       if (this.enableScrollIntoField) {
@@ -1792,6 +2015,8 @@ export default {
       return this.$refs.areas.scrollIntoArea(area)
     },
     async submitStep (e) {
+      if (this.isSubmitting || this.isFileUploading) return
+
       this.isSubmitting = true
 
       const forceComplete = e?.submitter?.getAttribute('name') === 'completed'
@@ -1818,7 +2043,7 @@ export default {
         })
 
         const formData = new FormData(this.$refs.form)
-        const isLastStep = (this.onlyRequiredFields ? !this.findNextStep(submitStepIndex) : (submitStepIndex === this.stepFields.length - 1)) || forceComplete
+        const isLastStep = !this.branchChoiceNeedsRefresh && ((this.onlyRequiredFields ? !this.findNextStep(submitStepIndex) : (submitStepIndex === this.stepFields.length - 1)) || forceComplete)
 
         if (isLastStep && !emptyRequiredField && !this.inviteSubmitters.length && !this.optionalInviteSubmitters.length) {
           formData.append('completed', 'true')
@@ -1826,6 +2051,7 @@ export default {
         }
 
         let saveStepRequest
+        let saveFailureReported = false
 
         if (!isLastStep && this.phoneVerifiedValues[this.currentField.uuid] && this.phoneVerifiedValues[this.currentField.uuid] === this.values[this.currentField.uuid]) {
           saveStepRequest = Promise.resolve({})
@@ -1834,8 +2060,11 @@ export default {
         }
 
         await saveStepRequest.then(async (response) => {
-          if (response.status === 422 || response.status === 500) {
-            const data = await response.json()
+          if (response.status === 200 && response.headers?.get('X-Branch-Refresh') === '1') return
+
+          if (typeof response.status === 'number' && response.status !== 200) {
+            const data = await response.json().catch(() => ({}))
+            saveFailureReported = true
 
             if (data.field_uuid) {
               const field = this.fieldsUuidIndex[data.field_uuid]
@@ -1844,6 +2073,8 @@ export default {
                 const step = this.stepFields.findIndex((fields) => fields.includes(field))
 
                 if (step !== -1) {
+                  this.isSubmitting = false
+                  this.isSubmittingComplete = false
                   this.goToStep(step, this.autoscrollFields)
 
                   this.showFillAllRequiredFields = true
@@ -1856,7 +2087,7 @@ export default {
 
               alert(this.t(i18nKey) !== i18nKey ? this.t(i18nKey) : data.error)
             } else {
-              alert(this.t('value_is_invalid'))
+              alert(response.status === 422 ? this.t('value_is_invalid') : this.t('save_not_confirmed'))
             }
 
             return Promise.reject(new Error(data.error))
@@ -1871,6 +2102,8 @@ export default {
               this.minimizeForm()
             }
 
+            this.isSubmitting = false
+            this.isSubmittingComplete = false
             this.goToStep(this.stepFields.indexOf(nextStep), this.autoscrollFields)
 
             if (emptyRequiredField === nextStep) {
@@ -1883,6 +2116,7 @@ export default {
           }
         }).catch(error => {
           console.error(error)
+          if (!saveFailureReported) alert(this.t('save_not_confirmed'))
         }).finally(() => {
           this.isSubmitting = false
           this.isSubmittingComplete = false
@@ -1892,6 +2126,7 @@ export default {
       }).finally(() => {
         this.isSubmitting = false
         this.isSubmittingComplete = false
+        if (!this.isCompleted && !this.isInvite && this.currentStep === submitStepIndex) this.focusCurrentInput()
       })
     },
     minimizeForm () {

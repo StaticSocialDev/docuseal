@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+require_relative 'branching/invalid_route'
+require_relative 'branching/anchor_readiness'
+require_relative 'branching/answer_search'
+
 module Submissions
   DEFAULT_SUBMITTERS_ORDER = 'random'
 
@@ -30,11 +34,36 @@ module Submissions
   end
 
   def search(current_user, submissions, keyword, search_values: false, search_template: false)
-    if Docuseal.fulltext_search?
-      fulltext_search(current_user, submissions, keyword, search_template:)
-    else
-      plain_search(submissions, keyword, search_values:, search_template:)
+    return submissions if keyword.blank?
+    return plain_search(submissions, keyword, search_values:, search_template:) if
+      !Docuseal.fulltext_search? && !search_values
+
+    ordinary = Submission.where(template_page_branching: nil)
+    ordinary = if Docuseal.fulltext_search?
+                 fulltext_search(current_user, ordinary, keyword, search_template:)
+               else
+                 plain_search(ordinary, keyword, search_values:, search_template:)
+               end
+    branched = plain_search(Submission.where.not(template_page_branching: nil), keyword,
+                            search_values: false, search_template:)
+
+    result = submissions.where(id: ordinary.select(Submission.arel_table[:id]))
+                        .or(submissions.where(id: branched.select(Submission.arel_table[:id])))
+    unless Docuseal.fulltext_search?
+      return result unless search_values
+
+      return result.or(submissions.where(id: Branching::AnswerSearch.submission_ids(submissions, keyword)))
     end
+
+    # Submission search entries index the submission name, not signer answers.
+    # Keep the native name search without relying on old signer-value indexes.
+    names = SearchEntry.where(record_type: 'Submission', account_id: current_user.account_id)
+                       .where(*SearchEntries.build_tsquery(keyword)).select(:record_id)
+    result = result.or(submissions.where.not(template_page_branching: nil).where(id: names))
+    matching_submissions, = Branching::AnswerSearch.fulltext_matches(
+      submissions, SearchEntries.build_tsquery(keyword, with_or_vector: true)
+    )
+    result.or(submissions.where(id: matching_submissions))
   end
 
   def plain_search(submissions, keyword, search_values: false, search_template: false)
@@ -95,12 +124,24 @@ module Submissions
   end
 
   def update_template_fields!(submission)
-    submission.template_fields = submission.template.fields
-    submission.variables_schema = submission.template.variables_schema
-    submission.template_schema = submission.template.schema
-    submission.template_submitters = submission.template.submitters if submission.template_submitters.blank?
+    Submission.transaction do
+      current = Submission.lock.find(submission.id)
+      if current.template_fields.blank?
+        current.template_fields = current.template.fields
+        current.variables_schema = current.template.variables_schema
+        current.template_schema = current.template.schema
+        current.template_submitters = current.template.submitters if current.template_submitters.blank?
+        current.save!
+      elsif current.template_schema.nil? && current.template
+        current.update!(template_schema: current.template.schema)
+      end
 
-    submission.save!
+      %i[template_fields variables_schema template_schema template_submitters].each do |name|
+        submission.public_send("#{name}=", current.public_send(name)&.deep_dup)
+      end
+    end
+
+    submission
   end
 
   def preload_with_pages(submission)
@@ -117,31 +158,56 @@ module Submissions
 
     expire_at = params[:expire_at].presence || Templates.build_default_expire_at(template)
 
-    parse_emails(emails, user).uniq.map do |email|
-      submission = template.submissions.new(created_by_user: user,
-                                            account_id: user.account_id,
-                                            source:,
-                                            expire_at:,
-                                            template_submitters: template.submitters)
+    branched = !template.page_branching.nil?
+    build_batch = lambda do
+      parse_emails(emails, user).uniq.map do |email|
+        submission = template.submissions.new(created_by_user: user,
+                                              account_id: user.account_id,
+                                              source:,
+                                              expire_at:,
+                                              template_submitters: template.submitters)
 
-      submission.submitters.new(email: normalize_email(email),
-                                uuid: template.submitters.first['uuid'],
-                                account_id: user.account_id,
-                                preferences:,
-                                sent_at: mark_as_sent ? Time.current : nil)
+        submission.submitters.new(email: normalize_email(email),
+                                  uuid: template.submitters.first['uuid'],
+                                  account_id: user.account_id,
+                                  preferences:,
+                                  sent_at: mark_as_sent ? Time.current : nil)
 
-      Submissions::CreateFromSubmitters.maybe_set_dynamic_documents(submission)
+        Submissions::CreateFromSubmitters.maybe_set_dynamic_documents(submission)
 
-      Submissions::CreateFromSubmitters.assign_submitters_is_viewer(submission)
+        Submissions::CreateFromSubmitters.assign_submitters_is_viewer(submission)
 
-      submission.save!
+        submission.save!
+        Branching::AnchorReadiness.call(submission) unless submission.template_page_branching.nil?
 
-      if submission.expire_at?
-        ProcessSubmissionExpiredJob.perform_at(submission.expire_at, 'submission_id' => submission.id,
-                                                                     'expire_at' => submission.expire_at.to_i)
+        if submission.expire_at? && !branched
+          ProcessSubmissionExpiredJob.perform_at(submission.expire_at, 'submission_id' => submission.id,
+                                                                       'expire_at' => submission.expire_at.to_i)
+        end
+
+        submission
       end
+    end
 
-      submission
+    submissions = with_branch_batch(template, &build_batch)
+    Submissions::CreateFromSubmitters.maybe_enqueue_expire_at(submissions) if branched
+    submissions
+  end
+
+  # Keep a branched batch in one transaction and defer jobs until it commits.
+  # A caller-owned transaction would make that job timing ambiguous.
+  def with_branch_batch(template)
+    return yield if template.page_branching.nil?
+
+    raise Branching::InvalidRoute, 'Cannot create a branching batch inside another transaction' if
+      Submission.connection.transaction_open?
+
+    Submission.transaction do
+      current = Template.lock.find(template.id)
+      raise Branching::InvalidRoute, 'The template changed; retry the request' if
+        current.page_branching != template.page_branching || current.updated_at != template.updated_at
+
+      yield
     end
   end
 
@@ -152,9 +218,11 @@ module Submissions
   end
 
   def create_from_submitters(template:, user:, submissions_attrs:, source:, with_template: true,
-                             submitters_order: DEFAULT_SUBMITTERS_ORDER, params: {}, new_fields: nil)
+                             submitters_order: DEFAULT_SUBMITTERS_ORDER, params: {}, new_fields: nil,
+                             branch_prepare: nil)
     Submissions::CreateFromSubmitters.call(
-      template:, user:, submissions_attrs:, source:, submitters_order:, params:, with_template:, new_fields:
+      template:, user:, submissions_attrs:, source:, submitters_order:, params:, with_template:, new_fields:,
+      branch_prepare:
     )
   end
 
@@ -186,6 +254,24 @@ module Submissions
 
   def find_first_order_submitters(submission, submitters_index)
     template_submitters = submission.template_submitters
+
+    # A branched API request can be created with earlier signers already
+    # completed. In that case the first configured order has no pending
+    # recipient; select the earliest remaining signer group instead.
+    if !submission.template_page_branching.nil? && submission.submitters.any?(&:completed_at?)
+      pending = template_submitters.each_with_index.filter_map do |item, index|
+        signer = submitters_index[item['uuid']]
+        [signer, item['order'] || index] if signer
+      end
+      next_order = pending.reject { |signer, _order| signer.viewer? }.map(&:last).min
+      return pending.map(&:first) if next_order.nil?
+
+      # Viewers in already-completed groups have not necessarily been sent an
+      # invitation at creation. Include them with the next signer group.
+      return pending.filter_map do |signer, order|
+        signer if order == next_order || (signer.viewer? && order < next_order)
+      end
+    end
 
     min_order = template_submitters.map.with_index { |s, i| s['order'] || i }.min
 
@@ -259,12 +345,10 @@ module Submissions
     end
   end
 
-  def filtered_conditions_fields(submitter, only_submitter_fields: true)
+  def filtered_conditions_fields(submitter, only_submitter_fields: true, values: nil)
     submission = submitter.submission
 
     fields = submission.template_fields || submission.template.fields
-
-    values = nil
 
     fields.filter_map do |field|
       next if field['submitter_uuid'] != submitter.uuid && only_submitter_fields
@@ -307,6 +391,10 @@ module Submissions
   end
 
   def regenerate_documents(submission)
+    unless submission.template_page_branching.nil?
+      raise Branching::InvalidRoute, 'Regeneration of branched documents is not available'
+    end
+
     submitters = submission.submitters.where.not(completed_at: nil).preload(:documents_attachments)
 
     submitters.each { |submitter| submitter.documents.each(&:destroy!) }

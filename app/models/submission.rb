@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/snapshot_documents'
+require_relative '../../lib/branching/convert_checkbox_group'
+
 # == Schema Information
 #
 # Table name: submissions
@@ -42,6 +45,8 @@
 #  fk_rails_...  (template_id => templates.id)
 #
 class Submission < ApplicationRecord
+  attr_accessor :preserve_page_branching_snapshot, :page_branching_source_template, :page_branching_source_submission
+
   belongs_to :template, optional: true
   belongs_to :account
   belongs_to :created_by_user, class_name: 'User', optional: true
@@ -54,11 +59,18 @@ class Submission < ApplicationRecord
   attribute :preferences, :string, default: -> { {} }
 
   serialize :template_fields, coder: JSON
+  serialize :template_page_branching, coder: JSON
+  serialize :branching_locked_route, coder: JSON
   serialize :template_schema, coder: JSON
   serialize :template_submitters, coder: JSON
   serialize :variables_schema, coder: JSON
   serialize :variables, coder: JSON
   serialize :preferences, coder: JSON
+
+  before_validation :capture_page_branching_snapshot, on: :create
+  validate :page_branching_not_ready, on: :create
+  before_create :recheck_page_branching_before_create
+  after_create :snapshot_branching_documents, unless: -> { template_page_branching.nil? }
 
   attribute :source, :string, default: 'link'
   attribute :submitters_order, :string, default: 'random'
@@ -72,6 +84,7 @@ class Submission < ApplicationRecord
 
   has_many_attached :preview_documents
   has_many_attached :documents
+  has_many_attached :branching_source_documents
 
   has_many :template_accesses, primary_key: :template_id, foreign_key: :template_id, dependent: nil, inverse_of: false
 
@@ -125,7 +138,80 @@ class Submission < ApplicationRecord
     expire_at && expire_at <= Time.current
   end
 
+  # A branched request must retain the routing and field/schema definitions
+  # from when it is created, including on detached-template creation paths.
+  def capture_page_branching_snapshot(source_template = template)
+    self.page_branching_source_template ||= source_template
+    return if preserve_page_branching_snapshot || source_template.nil? || source_template.page_branching.nil?
+
+    @branching_source_revision ||= Branching::ConvertCheckboxGroup.revision(source_template) if branching_enabled?
+    return unless template_page_branching.nil?
+
+    self.template_page_branching = source_template.page_branching.deep_dup
+    self.template_fields ||= source_template.fields.deep_dup
+    self.template_schema ||= source_template.schema.deep_dup
+    self.variables_schema ||= source_template.variables_schema&.deep_dup
+  end
+
+  # New branched requests remain disabled unless the deployment enables them.
+  def page_branching_not_ready
+    return if template_page_branching.nil? || branching_enabled?
+
+    errors.add(:base, 'Page branching is not available for signing yet')
+  end
+
+  # Keep the temporary guard effective if a template becomes branched after
+  # validation but before the new submission is inserted. The row lock lasts
+  # through the creation transaction. A detached submission must retain the
+  # source template long enough to perform the same check.
+  def recheck_page_branching_before_create
+    source_id = template_id || page_branching_source_template&.id
+    return unless source_id
+
+    current_template = Template.lock.find_by(id: source_id)
+    if current_template.nil?
+      errors.add(:base, 'The source template is no longer available')
+      throw :abort
+    end
+    if preserve_page_branching_snapshot
+      if !current_template.page_branching.nil? && (template_fields.blank? || template_schema.nil?)
+        errors.add(:base, 'The original request has no complete template snapshot')
+        throw :abort
+      end
+      return
+    end
+
+    if branching_enabled? && (current_template.page_branching || template_page_branching)
+      unless current_template.page_branching && template_page_branching &&
+             @branching_source_revision == Branching::ConvertCheckboxGroup.revision(current_template)
+        raise Branching::InvalidRoute, 'The template changed; retry the request'
+      end
+
+      return
+    end
+    return if current_template.page_branching.nil?
+
+    errors.add(:base, 'Page branching is not available for signing yet')
+    throw :abort
+  end
+
+  # The release setting applies in any environment. Existing test settings are
+  # retained for isolated fictional-data environments and older test scripts.
+  def branching_enabled?
+    ENV['DOCUSEAL_BRANCHING_ENABLED'] == 'true' || branching_test_mode?
+  end
+
+  # The second test switch is only for an isolated, fictional-data staging
+  # environment that uses the same Rails mode as the deployment image.
+  def branching_test_mode?
+    return false unless ENV['DOCUSEAL_BRANCHING_TEST_MODE'] == 'true'
+
+    Rails.env.local? ||
+      (Rails.env.production? && ENV['DOCUSEAL_BRANCHING_ISOLATED_PRODUCTION_TEST'] == 'true')
+  end
+
   def schema_documents
+    return branching_source_documents_attachments unless template_page_branching.nil?
     return documents_attachments unless template_id?
 
     dynamic_count = template_schema&.count { |e| e['dynamic'] }.to_i
@@ -145,6 +231,11 @@ class Submission < ApplicationRecord
     else
       documents_attachments
     end
+  end
+
+  def snapshot_branching_documents
+    source = page_branching_source_submission || page_branching_source_template || template
+    Branching::SnapshotDocuments.call(self, source:)
   end
 
   def template_schema_submission_dynamic_and_static_document_attachments
@@ -172,7 +263,12 @@ class Submission < ApplicationRecord
   end
 
   def fields_uuid_index
-    @fields_uuid_index ||= (template_fields || template.fields).index_by { |f| f['uuid'] }
+    fields = template_fields || template.fields
+    unless @fields_uuid_index_source.equal?(fields)
+      @fields_uuid_index_source = fields
+      @fields_uuid_index = fields.index_by { |f| f['uuid'] }
+    end
+    @fields_uuid_index
   end
 
   def audit_trail_url(expires_at: nil)

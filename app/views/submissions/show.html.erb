@@ -12,6 +12,15 @@
 <% with_signature_id_reason = configs.find { |e| e.key == AccountConfig::WITH_SIGNATURE_ID_REASON_KEY }&.value != false %>
 <% with_signature_id_completed_at = configs.find { |e| e.key == AccountConfig::WITH_SIGNATURE_ID_COMPLETED_AT_KEY }&.value == true %>
 <% is_generating = @submission.variables_schema.present? && @submission.template_schema.to_a.any? { |item| item['dynamic'] && @submission.schema_documents.none? { |e| e.uuid == item['attachment_uuid'] } } %>
+<% if @branch_state %>
+  <% branch_page_url = lambda do |document_uuid, index|
+       if local_assigns[:is_preview]
+         submissions_preview_branch_page_path(@submission.slug, document_uuid:, page: index, sig: params[:sig].presence)
+       else
+         submission_branch_page_path(@submission, document_uuid:, page: index)
+       end
+     end %>
+<% end %>
 <div style="max-width: 1600px" class="mx-auto pl-4">
   <% unless native_tab == 'recipients' %>
     <div class="flex justify-between items-center pr-4 sticky top-0 md:relative z-10 bg-base-100 <%= 'py-1.5' unless turbo_native_app? %>">
@@ -33,9 +42,9 @@
             <%= button_to button_title(title: t('unarchive'), disabled_with: t('unarchive')[0..-2], icon: svg_icon('rotate', class: 'w-6 h-6')), submission_unarchive_index_path(@submission), class: 'btn btn-primary btn-ghost text-base hidden md:flex' %>
           </native-action>
         <% end %>
-        <% if @submission.audit_trail.present? %>
+        <% if (@branch_state && @branch_audit_ready) || (!@branch_state && @submission.audit_trail.present?) %>
           <native-action data-label="<%= t('audit_log') %>" data-icon="external_link">
-            <a href="<%= ActiveStorage::Blob.proxy_path(@submission.audit_trail.blob, expires_at: 4.hours.from_now) %>" class="white-button" target="_blank">
+            <a href="<%= @branch_state ? (local_assigns[:is_preview] ? @branch_audit_url : submission_branch_audit_path(@submission)) : ActiveStorage::Blob.proxy_path(@submission.audit_trail.blob, expires_at: 4.hours.from_now) %>" class="white-button" target="_blank">
               <%= svg_icon('external_link', class: 'w-6 h-6') %>
               <span class="hidden md:inline"><%= t('audit_log') %></span>
             </a>
@@ -121,7 +130,7 @@
               <% end %>
             </div>
           <% end %>
-        <% elsif !is_generating && @submission.submitters.to_a.size == 1 && !@submission.expired? && !@submission.submitters.to_a.first.declined_at? && !@submission.archived_at? && !@submission.template&.archived_at? %>
+        <% elsif !@submission.submitters.to_a.any?(&:completed_at?) && !is_generating && @submission.submitters.to_a.size == 1 && !@submission.expired? && !@submission.submitters.to_a.first.declined_at? && !@submission.archived_at? && !@submission.template&.archived_at? %>
           <native-action data-label="<%= t('share_link') %>" data-icon="link">
             <%= render 'shared/clipboard_copy', text: submit_form_url(slug: @submission.submitters.to_a.first.slug, host: form_link_host), class: 'base-button', icon_class: 'w-6 h-6 text-white', copy_title: t('copy_share_link'), copied_title: t('copied_to_clipboard') %>
           </native-action>
@@ -130,15 +139,27 @@
     </div>
   <% end %>
   <div class="flex <%= 'md:max-h-[calc(100vh-60px)]' unless turbo_native_app? %>">
-    <% values = @submission.submitters.reduce({}) { |acc, sub| acc.merge(sub.values) } %>
+    <% values = @branch_values || @submission.submitters.reduce({}) { |acc, sub| acc.merge(sub.values) } %>
     <% service_url_time = ActiveStorage::Attachment.service_url_time %>
     <% attachments_index = ActiveStorage::Attachment.where(record: @submission.submitters, name: :attachments).preload(:blob).index_by(&:uuid) %>
     <% unless native_tab == 'recipients' %>
-      <% schema = Submissions.filtered_conditions_schema(@submission, values:) %>
+      <% schema = Submissions.filtered_conditions_schema(@submission, values:, include_submitter_uuid: @branch_pending_owner) %>
       <% template_documents_index = is_generating ? @submission.template.dynamic_documents.preload(current_version: { document_attachment: [:blob, { preview_images_attachments: :blob }] }).filter_map { |e| e.current_version&.document_attachment }.index_by(&:uuid) : {} %>
       <% schema = schema.select { |item| !item['dynamic'] || template_documents_index[item['attachment_uuid']] || @submission.schema_documents.any? { |e| e.uuid == item['attachment_uuid'] } } if is_generating %>
       <% unless turbo_native_app? %>
         <div class="overflow-y-auto overflow-x-hidden hidden lg:block w-52 flex-none pr-3 mt-0.5 pt-0.5" tabindex="0">
+          <% if @branch_state %>
+            <% @branch_state['pages'].uniq { |page| page['attachment_uuid'] }.each do |selected_page| %>
+              <% document = @submission.schema_documents.find { |item| item.uuid == selected_page['attachment_uuid'] } %>
+              <% item = schema.find { |entry| entry['attachment_uuid'] == document.uuid } %>
+              <% preview = document.preview_images.find { |image| image.filename.base.to_i == selected_page['page'] } || document.preview_images.first %>
+              <% metadata = preview&.metadata || (document.image? && document.metadata['width'].present? && document.metadata['height'].present? ? document.metadata : Templates::ProcessDocument::US_LETTER_SIZE) %>
+              <scroll-to data-selector-id="page-<%= document.uuid %>-<%= selected_page['page'] %>" class="block cursor-pointer">
+                <img src="<%= branch_page_url.call(document.uuid, selected_page['page']) %>" width="<%= metadata['width'] %>" height="<%= metadata['height'] %>" class="rounded border" loading="lazy" alt="<%= item['name'].presence || FilenameUtils.basename(document.blob[:filename]) %>">
+                <div class="pb-2 pt-1.5 text-center" dir="auto"><%= item['name'].presence || FilenameUtils.basename(document.blob[:filename]) %></div>
+              </scroll-to>
+            <% end %>
+          <% else %>
           <% schema.each do |item| %>
             <% document = @submission.schema_documents.find { |a| item['attachment_uuid'] == a.uuid } || template_documents_index[item['attachment_uuid']] %>
             <% if document.preview_images.first %>
@@ -150,6 +171,7 @@
               </scroll-to>
             <% end %>
           <% end %>
+          <% end %>
         </div>
       <% end %>
       <div id="document_view" class="w-full <%= 'overflow-y-auto overflow-x-hidden' unless turbo_native_app? %> mt-0.5 pt-0.5" tabindex="0">
@@ -157,18 +179,24 @@
           <%= render 'submissions/search' %>
         <% end %>
         <div class="pr-3.5 pl-0.5 max-md:pr-4 max-md:pl-0">
-          <% fields_index = Templates.build_field_areas_index(@submission.template_fields || @submission.template.fields) %>
+          <% fields_index = Templates.build_field_areas_index(@branch_fields || @submission.template_fields || @submission.template.fields) %>
           <% submitters_index = @submission.submitters.index_by(&:uuid) %>
           <% submitters_order_index = nil %>
           <% page_blob_struct = Struct.new(:url, :metadata) %>
           <% bg_classes = %w[bg-red-100 bg-sky-100 bg-emerald-100 bg-yellow-100 bg-purple-100 bg-pink-100 bg-cyan-100 bg-orange-100 bg-lime-100 bg-indigo-100] %>
-          <% schema.each do |item| %>
+          <% page_groups = @branch_state ? @branch_state['pages'].map { |page| [schema.find { |item| item['attachment_uuid'] == page['attachment_uuid'] }, [page['page']]] } : schema.map { |item| [item, nil] } %>
+          <% page_groups.each do |item, selected_indexes| %>
             <% document = @submission.schema_documents.find { |e| e.uuid == item['attachment_uuid'] } || template_documents_index[item['attachment_uuid']] %>
             <% document_annots_index = document.metadata.dig('pdf', 'annotations')&.group_by { |e| e['page'] } || {} %>
             <% preview_images_index = document.preview_images.loaded? ? document.preview_images.index_by { |e| e.filename.base.to_i } : {} %>
-            <% lazyload_metadata = document.preview_images.first&.metadata || Templates::ProcessDocument::US_LETTER_SIZE %>
-            <% (document.metadata.dig('pdf', 'number_of_pages') || (document.preview_images.loaded? ? preview_images_index.size : document.preview_images.size)).times do |index| %>
-              <% page = preview_images_index[index] || page_blob_struct.new(metadata: lazyload_metadata, url: preview_document_page_path(document.signed_key, "#{index}#{Templates::ProcessDocument::PREVIEW_FORMAT}")) %>
+            <% lazyload_metadata = document.preview_images.first&.metadata || (@branch_state && document.image? && document.metadata['width'].present? && document.metadata['height'].present? ? document.metadata : Templates::ProcessDocument::US_LETTER_SIZE) %>
+            <% indexes = selected_indexes || (0...(document.metadata.dig('pdf', 'number_of_pages') || (document.preview_images.loaded? ? preview_images_index.size : document.preview_images.size))).to_a %>
+            <% indexes.each do |index| %>
+              <% page = if @branch_state
+                          page_blob_struct.new(metadata: preview_images_index[index]&.metadata || lazyload_metadata, url: branch_page_url.call(document.uuid, index))
+                        else
+                          preview_images_index[index] || page_blob_struct.new(metadata: lazyload_metadata, url: preview_document_page_path(document.signed_key, "#{index}#{Templates::ProcessDocument::PREVIEW_FORMAT}"))
+                        end %>
               <page-container id="<%= "page-#{document.uuid}-#{index}" %>" class="block before:border before:absolute before:top-0 before:bottom-0 before:left-0 before:right-0 before:rounded relative mb-4" style="container-type: size; aspect-ratio: <%= width = page.metadata['width'] %> / <%= height = page.metadata['height'] %>">
                 <img loading="lazy" src="<%= page.is_a?(ActiveStorage::Attachment) ? page.url(time: service_url_time) : page.url %>" width="<%= width %>" class="rounded" height="<%= height %>" alt="<%= "#{item['name']} - #{t('page')} #{index + 1}" %>">
                 <div class="top-0 bottom-0 left-0 right-0 absolute">
@@ -214,7 +242,7 @@
     <% unless native_tab == 'document' %>
       <div id="parties_view" class="<%= 'hidden md:block md:w-80' unless native_tab %> relative w-full flex-none pt-0.5 pr-4 pl-0.5 max-md:pl-0 <%= 'overflow-auto' unless turbo_native_app? %> space" tabindex="0">
         <% colors = %w[bg-red-500 bg-sky-500 bg-emerald-500 bg-yellow-300 bg-purple-600 bg-pink-500 bg-cyan-500 bg-orange-500 bg-lime-500 bg-indigo-500] %>
-        <% submitter_fields_index = (@submission.template_fields || @submission.template.fields).group_by { |f| f['submitter_uuid'] } %>
+        <% submitter_fields_index = (@branch_fields || @submission.template_fields || @submission.template.fields).group_by { |f| f['submitter_uuid'] } %>
         <% submitter_field_counters = Hash.new { 0 } %>
         <% (@submission.template_submitters || @submission.template.submitters).each_with_index do |item, index| %>
           <% submitter = @submission.submitters.find { |e| e.uuid == item['uuid'] } %>

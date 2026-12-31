@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_17_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_131000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gin"
   enable_extension "pg_catalog.plpgsql"
@@ -97,6 +97,35 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_120000) do
     t.bigint "blob_id", null: false
     t.string "variation_digest", null: false
     t.index ["blob_id", "variation_digest"], name: "index_active_storage_variant_records_uniqueness", unique: true
+  end
+
+  create_table "branch_artifact_claims", force: :cascade do |t|
+    t.bigint "submitter_id", null: false
+    t.string "kind", null: false
+    t.string "processing_token"
+    t.datetime "processing_started_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "worker_protocol"
+    t.integer "worker_backend_pid"
+    t.index ["submitter_id", "kind"], name: "index_branch_artifact_claims_on_submitter_id_and_kind", unique: true
+    t.index ["submitter_id"], name: "index_branch_artifact_claims_on_submitter_id"
+  end
+
+  create_table "branch_completion_works", force: :cascade do |t|
+    t.bigint "submitter_id", null: false
+    t.boolean "is_last", null: false
+    t.datetime "finished_at"
+    t.string "processing_token"
+    t.datetime "processing_started_at"
+    t.datetime "side_effects_started_at"
+    t.datetime "recovery_enqueued_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "worker_protocol"
+    t.integer "worker_backend_pid"
+    t.boolean "send_invitation_email", default: true, null: false
+    t.index ["submitter_id"], name: "index_branch_completion_works_on_submitter_id", unique: true
   end
 
   create_table "completed_documents", force: :cascade do |t|
@@ -259,6 +288,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_120000) do
   end
 
   create_table "lock_events", force: :cascade do |t|
+    t.string "branch_processing_token"
     t.datetime "created_at", null: false
     t.string "event_name", null: false
     t.string "key", null: false
@@ -387,6 +417,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_120000) do
     t.datetime "updated_at", null: false
     t.text "variables"
     t.text "variables_schema"
+    t.text "template_page_branching"
+    t.text "branching_locked_route"
     t.index ["account_id", "completed_at"], name: "index_submissions_on_account_id_and_completed_at", where: "((completed_at IS NOT NULL) AND (archived_at IS NULL))"
     t.index ["account_id", "id"], name: "index_submissions_on_account_id_and_id"
     t.index ["account_id", "id"], name: "index_submissions_on_account_id_and_id_pending", where: "((completed_at IS NULL) AND (archived_at IS NULL))"
@@ -502,6 +534,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_120000) do
     t.text "submitters", null: false
     t.datetime "updated_at", null: false
     t.text "variables_schema"
+    t.text "page_branching"
     t.index ["account_id", "folder_id", "id"], name: "index_templates_on_account_id_and_folder_id_and_id", where: "(archived_at IS NULL)"
     t.index ["account_id", "id"], name: "index_templates_on_account_id_and_id"
     t.index ["account_id", "id"], name: "index_templates_on_account_id_and_id_archived", where: "(archived_at IS NOT NULL)"
@@ -603,6 +636,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_120000) do
   add_foreign_key "account_linked_accounts", "accounts", column: "linked_account_id"
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "branch_artifact_claims", "submitters", on_delete: :cascade
+  add_foreign_key "branch_completion_works", "submitters", on_delete: :cascade
   add_foreign_key "document_generation_events", "submitters"
   add_foreign_key "document_metadata", "accounts"
   add_foreign_key "dynamic_document_versions", "dynamic_documents"

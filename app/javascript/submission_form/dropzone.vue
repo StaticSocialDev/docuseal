@@ -42,6 +42,7 @@
         :aria-label="message"
         type="file"
         class="sr-only"
+        :disabled="isLoading"
         @change="onSelectFiles"
       >
     </label>
@@ -87,7 +88,12 @@ export default {
     IconCloudUpload,
     IconInnerShadowTop
   },
-  inject: ['baseUrl', 'fetchOptions', 't'],
+  inject: {
+    baseUrl: {},
+    fetchOptions: {},
+    t: {},
+    setFileUploadPending: { default: null }
+  },
   props: {
     message: {
       type: String,
@@ -126,6 +132,8 @@ export default {
   },
   methods: {
     onDropFiles (e) {
+      if (this.isLoading) return
+
       const files = Array.from(e.dataTransfer.files).filter((f) => {
         if (this.accept === 'image/*') {
           return f.type.startsWith('image')
@@ -162,7 +170,9 @@ export default {
       }
     },
     async uploadFiles (files) {
+      if (this.isLoading || !files.length) return
       this.isLoading = true
+      this.setFileUploadPending?.(true)
 
       return await Promise.all(
         Array.from(files).map(async (file) => {
@@ -212,21 +222,27 @@ export default {
                 return resp
               }
             }).then(async (resp) => {
-              const data = await resp.json()
+              const data = await resp.json().catch(() => ({}))
 
-              if (resp.status === 422) {
-                alert(data.error)
-              } else {
-                return data
+              if (!resp.ok || !data.uuid) {
+                alert(data.error || this.t('upload_not_confirmed'))
+                return null
               }
+
+              return data
+            }).catch(() => {
+              alert(this.t('upload_not_confirmed'))
+              return null
             })
           }
         })).then((result) => {
-        if (result && result[0]) {
-          this.$emit('upload', result)
+        const uploaded = result.filter(Boolean)
+        if (uploaded.length) {
+          this.$emit('upload', uploaded)
         }
       }).finally(() => {
         this.isLoading = false
+        this.setFileUploadPending?.(false)
       })
     }
   }

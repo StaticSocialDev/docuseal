@@ -4,11 +4,12 @@
   <% content_for(:html_description, t('account_name_has_invited_you_to_fill_and_sign_documents_online_effortlessly_with_a_secure_fast_and_user_friendly_digital_document_signing_solution', account_name: @submitter.account.name)) %>
 <% end %>
 <% fields_index = Templates.build_field_areas_index(@submitter.submission.template_fields || @submitter.submission.template.fields) %>
-<% values = @submitter.submission.submitters.reduce({}) { |acc, sub| acc.merge(sub.values) } %>
+<% values = @branch_values || @submitter.submission.submitters.reduce({}) { |acc, sub| acc.merge(sub.values) } %>
 <% submitters_index = @submitter.submission.submitters.index_by(&:uuid) %>
 <% page_blob_struct = Struct.new(:url, :metadata) %>
 <% service_url_time = ActiveStorage::Attachment.service_url_time %>
 <% schema = Submissions.filtered_conditions_schema(@submitter.submission, values:, include_submitter_uuid: @submitter.uuid) %>
+<% schema = @branch_state['pages'].map { |page| schema.find { |item| item['attachment_uuid'] == page['attachment_uuid'] } }.uniq if @branch_state %>
 <% font_scale = 1000.0 / PdfUtils::US_LETTER_W %>
 <% decline_modal_id = nil %>
 <% delegate_modal_id = nil %>
@@ -132,6 +133,38 @@
         </scroll-buttons>
       <% end %>
       <div id="search_container" class="sticky top-8 min-[1230px]:-top-4 h-0 z-30"></div>
+      <% if @branch_state %>
+        <% seen_documents = Set.new %>
+        <% @branch_state['pages'].each_with_index do |selected_page, route_index| %>
+          <% document = @submitter.submission.schema_documents.find { |a| a.uuid == selected_page['attachment_uuid'] } %>
+          <% item = schema.find { |entry| entry['attachment_uuid'] == document.uuid } %>
+          <% index = selected_page['page'] %>
+          <% first_document_page = seen_documents.add?(document.uuid) %>
+          <% preview_images_index = document.preview_images.loaded? ? document.preview_images.index_by { |e| e.filename.base.to_i } : {} %>
+          <% page_metadata = preview_images_index[index]&.metadata || document.preview_images.last&.metadata || Templates::ProcessDocument::US_LETTER_SIZE %>
+          <%= tag.div(id: first_document_page ? "document-#{document.uuid}" : nil,
+                      data: { branch_document: document.uuid }) do %>
+            <% if first_document_page %><div class="sr_only_content"></div><% end %>
+            <page-container class="block relative my-4 shadow-md" style="container-type: size; aspect-ratio: <%= width = page_metadata['width'] %> / <%= height = page_metadata['height'] %>">
+              <img loading="lazy" src="<%= submit_form_branch_page_path(@submitter.slug, document_uuid: document.uuid, page: index) %>" width="<%= width %>" height="<%= height %>" alt="<%= "#{t('page')} #{route_index + 1}" %>">
+              <div id="page-<%= [document.uuid, index].join('-') %>" class="top-0 bottom-0 left-0 right-0 absolute">
+                <% document_annots_index = document.metadata.dig('pdf', 'annotations')&.group_by { |e| e['page'] } || {} %>
+                <% if annots = document_annots_index[index] %><%= render 'submit_form/annotations', annots: %><% end %>
+                <% fields_index.dig(document.uuid, index)&.each do |(area, field)| %>
+                  <% value = values[field['uuid']].presence || (field['readonly'] == true && field['default_value'].present? ? Submitters::SubmitValues.template_default_value_for_submitter(field['default_value'], @submitter.submission.submitters.find { |e| e.uuid == field['submitter_uuid'] }, with_time: false) : nil) %>
+                  <% next if value.blank? %>
+                  <% next if !field['readonly'] && field['submitter_uuid'] == @submitter.uuid %>
+                  <% next if value == '{{date}}' && field['submitter_uuid'] != @submitter.uuid %>
+                  <% next if field['conditions'].present? && values[field['uuid']].blank? && field['submitter_uuid'] != @submitter.uuid %>
+                  <% next if field['conditions'].present? && field['submitter_uuid'] == @submitter.uuid %>
+                  <% next if field.dig('preferences', 'formula').present? && field['submitter_uuid'] == @submitter.uuid %>
+                  <%= render 'submissions/value', page_width: width, page_height: height, font_scale:, area:, field:, attachments_index: @attachments_index, value: field.dig('preferences', 'mask').present? ? TextUtils.mask_value(value, field.dig('preferences', 'mask')) : value, locale: @submitter.account.locale, timezone: @submitter.account.timezone, submitter: submitters_index[field['submitter_uuid']], with_signature_id: @form_configs[:with_signature_id], with_submitter_timezone: @form_configs[:with_submitter_timezone], with_timestamp_seconds: @form_configs[:with_timestamp_seconds], with_signature_id_reason: @form_configs[:with_signature_id_reason], with_signature_id_completed_at: @form_configs[:with_signature_id_completed_at] %>
+                <% end %>
+              </div>
+            </page-container>
+          <% end %>
+        <% end %>
+      <% else %>
       <% schema.each do |item| %>
         <% document = @submitter.submission.schema_documents.find { |a| a.uuid == item['attachment_uuid'] } %>
         <div id="document-<%= document.uuid %>">
@@ -162,6 +195,7 @@
           <% end %>
         </div>
       <% end %>
+      <% end %>
       <% unless turbo_native_app? %>
         <%= render 'shared/attribution', link_path: '/start', account: @submitter.account, with_style: false %>
         <% if @form_configs[:policy_links].present? %>
@@ -178,7 +212,7 @@
 <div class="fixed bottom-0 w-full h-0 z-50">
   <div class="mx-auto" style="max-width: 1000px">
     <div class="relative md:mx-32">
-      <%= render 'submit_form/submission_form', attachments_index: @attachments_index, submitter: @submitter, prefill_signature: @prefill_signature, prefill_initials: @prefill_initials, current_user_data: @current_user_data, configs: @form_configs, dry_run: local_assigns[:dry_run], expand: local_assigns[:expand], scroll_padding: local_assigns.fetch(:scroll_padding, turbo_native_app? ? '-80px' : '-110px'), schema: %>
+      <%= render 'submit_form/submission_form', attachments_index: @attachments_index, submitter: @submitter, prefill_signature: @prefill_signature, prefill_initials: @prefill_initials, current_user_data: @current_user_data, configs: @form_configs, dry_run: local_assigns[:dry_run], expand: local_assigns[:expand], scroll_padding: local_assigns.fetch(:scroll_padding, turbo_native_app? ? '-80px' : '-110px'), schema:, branch_fields: @branch_fields %>
     </div>
   </div>
 </div>

@@ -1,15 +1,20 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/visible_pages'
+
 class SubmitFormMetadataController < ApplicationController
   skip_before_action :authenticate_user!
   skip_authorization_check
 
   def index
     @submitter = Submitter.find_by!(slug: params[:submit_form_slug])
+    submission = @submitter.submission
+    response.headers['Cache-Control'] = 'private, no-store' unless submission.template_page_branching.nil?
 
     return head :not_found unless authorized_submitter?(@submitter)
 
-    submission = @submitter.submission
+    return render_branch_metadata(submission) unless submission.template_page_branching.nil?
+
     values = submission.submitters.reduce({}) { |acc, sub| acc.merge(sub.values) }
     schema = Submissions.filtered_conditions_schema(submission, values:, include_submitter_uuid: @submitter.uuid)
 
@@ -30,6 +35,25 @@ class SubmitFormMetadataController < ApplicationController
   end
 
   private
+
+  def render_branch_metadata(submission)
+    submission.with_lock do
+      @submitter.reload
+      @submitter.association(:submission).target = submission
+      return head :not_found unless authorized_submitter?(@submitter)
+
+      pages = Branching::VisiblePages.call(@submitter)['pages'].group_by { |page| page['attachment_uuid'] }
+      documents = submission.schema_documents.where(uuid: pages.keys).preload(:blob)
+      text_runs = documents.to_h do |document|
+        allowed = pages.fetch(document.uuid).to_set { |page| page['page'].to_s }
+        runs = DocumentMetadatas.find_or_create_for_document(document, account_id: submission.account_id).text_runs
+        [document.uuid, runs.select { |index, _| allowed.include?(index.to_s) }]
+      end
+      render json: { text_runs: }
+    end
+  rescue Branching::InvalidRoute
+    head :not_found
+  end
 
   def authorized_submitter?(submitter)
     !submitter.declined_at? &&

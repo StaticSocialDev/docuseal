@@ -8,6 +8,17 @@
     @dragover="onDragover"
     @drop="[isDragFile = false, isInternalDrag = false]"
   >
+    <div v-if="templateSaveError && !nativePlatform" class="alert alert-error text-sm mb-3" role="alert">
+      <span>{{ templateSaveError }} {{ t('template_unsaved_changes') }}</span>
+      <button type="button" class="btn btn-outline btn-sm" @click="retryTemplateSave">{{ t('template_retry_save') }}</button>
+    </div>
+    <div v-if="editable && !nativeView && branchingDraftIssues.length" class="alert alert-warning text-sm mb-3" role="status">
+      <div>
+        <strong>{{ t('branch_draft_issues') }}</strong>
+        <ul class="list-disc list-inside"><li v-for="issue in branchingDraftIssues" :key="issue">{{ t(issue) }}</li></ul>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" @click="isPageBranchingOpen = true">{{ t('branch_review') }}</button>
+    </div>
     <HoverDropzone
       v-if="sortedDocuments.length && withUploadButton && editable && !isSheetView"
       :is-dragging="isDragFile"
@@ -227,6 +238,14 @@
         />
       </div>
       <div class="flex items-center gap-3 flex-shrink-0">
+        <button
+          v-if="editable && !nativePlatform"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          @click="branchSaveError = ''; isPageBranchingOpen = true"
+        >
+          {{ t('page_branching') }}
+        </button>
         <slot
           v-if="$slots.buttons"
           name="buttons"
@@ -949,6 +968,14 @@
         @saved="onDocumentsModified"
         @close="editModalDocumentUuid = null"
       />
+      <PageBranchingModal
+        v-if="isPageBranchingOpen"
+        :template="template"
+        :saving="isBranchSaving"
+        :save-error="branchSaveError"
+        @close="isPageBranchingOpen = false"
+        @apply="applyPageBranching"
+      />
     </div>
   </div>
 </template>
@@ -970,6 +997,7 @@ import { IconPlus, IconFiles, IconUsersPlus, IconDeviceFloppy, IconChevronDown, 
 import { v4 } from 'uuid'
 import { ref, computed, toRaw, defineAsyncComponent } from 'vue'
 import * as i18n from './i18n'
+import { draftIssues, listPages } from './page_branching_logic.mjs'
 
 const isEmpty = (obj) => {
   if (obj == null) return true
@@ -1010,6 +1038,7 @@ export default {
     IconX,
     RevisionsModal: defineAsyncComponent(() => import(/* webpackChunkName: "builder-components" */ './revisions_modal')),
     DocumentsEditorModal: defineAsyncComponent(() => import(/* webpackChunkName: "builder-components" */ './documents_editor_modal')),
+    PageBranchingModal: defineAsyncComponent(() => import(/* webpackChunkName: "builder-components" */ './page_branching_modal')),
     NativeModals,
     Search: defineAsyncComponent(() => import(/* webpackChunkName: "builder-components" */ './search'))
   },
@@ -1409,6 +1438,13 @@ export default {
       isInternalDrag: false,
       isMathLoaded: false,
       isRevisionsModalOpen: false,
+      isPageBranchingOpen: false,
+      isBranchSaving: false,
+      branchSaveError: '',
+      branchConversionPromise: null,
+      pendingTemplateSaves: [],
+      templateSaveQueue: null,
+      templateSaveError: '',
       isDocumentsDrawerOpen: false,
       isFieldsDrawerOpen: false,
       editModalDocumentUuid: null,
@@ -1420,6 +1456,17 @@ export default {
     }
   },
   computed: {
+    branchingDraftIssues () {
+      if (this.template.page_branching == null) return []
+
+      try {
+        const pages = listPages(this.template.schema || [], this.template.documents || [])
+        return draftIssues(this.template.page_branching, this.template.fields || [], pages,
+                           this.t('option'), this.template.submitters || [])
+      } catch {
+        return ['branch_invalid_step']
+      }
+    },
     submitterDefaultNames: FieldSubmitter.computed.names,
     isSelectModeRef: () => ref(false),
     isCmdKeyRef: () => ref(false),
@@ -1678,7 +1725,7 @@ export default {
 
     window.addEventListener('dragleave', this.onWindowDragLeave)
 
-    if (!this.autosave) {
+    if (!this.autosave || !this.nativePlatform) {
       window.addEventListener('beforeunload', this.onBeforeUnload)
       document.addEventListener('turbo:before-visit', this.onBeforeVisit)
     }
@@ -1707,7 +1754,7 @@ export default {
     this.resizeObserver.disconnect()
     window.removeEventListener('dragleave', this.onWindowDragLeave)
 
-    if (!this.autosave) {
+    if (!this.autosave || !this.nativePlatform) {
       window.removeEventListener('beforeunload', this.onBeforeUnload)
       document.removeEventListener('turbo:before-visit', this.onBeforeVisit)
     }
@@ -1716,6 +1763,75 @@ export default {
     this.documentRefs = []
   },
   methods: {
+    async applyPageBranching ({ graph, conversion }) {
+      this.branchSaveError = ''
+      if (!conversion) {
+        const previousGraph = this.template.page_branching
+        this.template.page_branching = graph
+        this.isBranchSaving = true
+        try {
+          await this.save()
+          this.isPageBranchingOpen = false
+        } catch (error) {
+          this.template.page_branching = previousGraph
+          this.branchSaveError = error.message || this.t('branch_save_failed')
+        } finally {
+          this.isBranchSaving = false
+        }
+        return
+      }
+
+      if (!this.autosave && this.hasUnsavedChanges) {
+        this.branchSaveError = this.t('branch_save_first')
+        return
+      }
+
+      this.isBranchSaving = true
+      const operation = (async () => {
+        while (this.pendingTemplateSaves.length) await Promise.all([...this.pendingTemplateSaves])
+        if (!this.template.branching_revision) throw new Error(this.t('branch_save_failed'))
+
+        const editorState = () => JSON.stringify({ fields: this.template.fields, schema: this.template.schema,
+          submitters: this.template.submitters, variables_schema: this.template.variables_schema,
+          page_branching: this.template.page_branching })
+        const stateAtDispatch = editorState()
+
+        const response = await this.baseFetch(`/templates/${this.template.id}/checkbox_groups`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ checkbox_group: { ...conversion, draft: graph, expected_revision: this.template.branching_revision } })
+        })
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}))
+          throw new Error(body.error || this.t('branch_save_failed'))
+        }
+        const result = await response.json()
+        if (editorState() !== stateAtDispatch) {
+          this.template.branching_revision = ''
+          this.hasUnsavedChanges = true
+          throw new Error(this.t('branch_saved_reload'))
+        }
+        this.template.fields = result.fields
+        this.template.page_branching = result.page_branching
+        this.template.branching_revision = result.branching_revision
+        this.hasUnsavedChanges = false
+        this.pushUndo()
+        if (this.onChange) this.onChange(this.template)
+        if (this.onSave) this.onSave(this.template)
+        this.$nextTick(() => {
+          if (this.$el.closest('template-builder')) this.$el.closest('template-builder').dataset.template = JSON.stringify(toRaw(this.template))
+        })
+        this.isPageBranchingOpen = false
+      })()
+      this.branchConversionPromise = operation
+      try {
+        await operation
+      } catch (error) {
+        this.branchSaveError = error.message || this.t('branch_save_failed')
+      } finally {
+        this.branchConversionPromise = null
+        this.isBranchSaving = false
+      }
+    },
     toRaw,
     applyCustomFieldAttributes: Fields.methods.applyCustomFieldAttributes,
     buildExistingFields: Fields.methods.buildExistingFields,
@@ -2322,6 +2438,10 @@ export default {
       })
     },
     openDocumentsEditor (item) {
+      if (this.template.page_branching && (this.hasUnsavedChanges || this.pendingTemplateSaves.length)) {
+        window.alert(this.t('branch_document_save_first'))
+        return
+      }
       if (this.nativePlatform && window.webkit?.messageHandlers?.modal) {
         window.webkit.messageHandlers.modal.postMessage({ action: 'sheet', name: 'documents', viewport: 'fixed', uuid: item.attachment_uuid })
       } else {
@@ -3694,12 +3814,23 @@ export default {
     },
     onDocumentReplace (data) {
       const { replaceSchemaItem, schema, documents } = data
+      const replaceIndex = this.template.schema.indexOf(replaceSchemaItem)
+      if (replaceIndex === -1) {
+        window.alert(this.t('document_replacement_stale'))
+        return
+      }
       const isReplacingDynamicDocument = !!replaceSchemaItem.dynamic
       // eslint-disable-next-line camelcase
       const { google_drive_file_id, dynamic, ...cleanedReplaceSchemaItem } = replaceSchemaItem
 
-      this.template.schema.splice(this.template.schema.indexOf(replaceSchemaItem), 1, { ...cleanedReplaceSchemaItem, ...schema[0] })
+      this.template.schema.splice(replaceIndex, 1, { ...cleanedReplaceSchemaItem, ...schema[0] })
       this.template.documents.push(...documents)
+
+      Object.values(this.template.page_branching?.nodes || {}).forEach((node) => {
+        if (node?.type === 'page' && node.page?.attachment_uuid === replaceSchemaItem.attachment_uuid) {
+          node.page.attachment_uuid = schema[0].attachment_uuid
+        }
+      })
 
       if (isReplacingDynamicDocument) {
         this.removeAreasByAttachmentUuid(replaceSchemaItem.attachment_uuid)
@@ -3788,6 +3919,8 @@ export default {
       this.template.fields = data.fields
       this.template.submitters = data.submitters
       this.template.documents = data.documents
+      if (Object.prototype.hasOwnProperty.call(data, 'page_branching')) this.template.page_branching = data.page_branching
+      if (data.branching_revision) this.template.branching_revision = data.branching_revision
 
       this.selectedAreasRef.value = []
 
@@ -4134,7 +4267,24 @@ export default {
     refreshSearchHighlights () {
       this.$nextTick(() => this.$refs.search?.updateFieldHighlights())
     },
+    templateSaveBody () {
+      return JSON.stringify({
+        template: {
+          name: this.template.name,
+          page_branching: this.template.page_branching,
+          schema: this.template.schema,
+          submitters: this.template.submitters,
+          fields: this.template.fields,
+          variables_schema: this.template.variables_schema
+        }
+      })
+    },
+    retryTemplateSave () {
+      this.save({ force: true }).catch(() => {})
+    },
     save ({ force = false } = {}) {
+      this.hasUnsavedChanges = true
+      if (this.branchConversionPromise) return this.branchConversionPromise.then(() => this.save({ force }))
       this.pendingFieldAttachmentUuids = []
 
       this.refreshSearchHighlights()
@@ -4165,25 +4315,36 @@ export default {
         }
       })
 
-      return this.baseFetch(`/templates/${this.template.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          template: {
-            name: this.template.name,
-            schema: this.template.schema,
-            submitters: this.template.submitters,
-            fields: this.template.fields,
-            variables_schema: this.template.variables_schema
-          }
-        }),
-        headers: { 'Content-Type': 'application/json' }
-      }).then(() => {
-        this.hasUnsavedChanges = false
-
-        if (this.onSave) {
-          this.onSave(this.template)
+      const body = this.templateSaveBody()
+      const prior = this.templateSaveQueue || Promise.resolve()
+      const pending = prior.then(() => this.baseFetch(`/templates/${this.template.id}`, {
+        method: 'PUT', body,
+        headers: { 'Content-Type': 'application/json', 'X-Branching-Revision': this.template.branching_revision || '' }
+      })).then(async (response) => {
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}))
+          throw new Error(result.error || this.t('branch_save_failed'))
         }
+        const revision = response.headers.get('X-Branching-Revision')
+        if (revision) this.template.branching_revision = revision
+        if (this.templateSaveQueue === pending && this.templateSaveBody() === body) {
+          this.hasUnsavedChanges = false
+          this.templateSaveError = ''
+          if (this.onSave) this.onSave(this.template)
+        }
+      }).catch((error) => {
+        this.hasUnsavedChanges = true
+        this.templateSaveError = error.message || this.t('template_save_failed')
+        throw error
       })
+      this.templateSaveQueue = pending
+      this.pendingTemplateSaves.push(pending)
+      const removePending = () => {
+        this.pendingTemplateSaves = this.pendingTemplateSaves.filter((item) => item !== pending)
+        if (this.templateSaveQueue === pending) this.templateSaveQueue = null
+      }
+      pending.then(removePending, removePending)
+      return pending
     },
     captureRevision () {
       return this.baseFetch(`/templates/${this.template.id}/versions`, {

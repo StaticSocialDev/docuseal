@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/staff_view'
+
 class SubmissionsController < ApplicationController
   load_and_authorize_resource :template, only: %i[new create]
   load_and_authorize_resource :submission, only: %i[show destroy]
@@ -29,6 +31,8 @@ class SubmissionsController < ApplicationController
   }.freeze
 
   def show
+    return show_branched unless @submission.template_page_branching.nil?
+
     @submission = Submissions.preload_with_pages(@submission)
 
     unless @submission.completed_at?
@@ -75,9 +79,17 @@ class SubmissionsController < ApplicationController
     SearchEntries.enqueue_reindex(submissions)
 
     redirect_to template_path(@template), notice: I18n.t('new_recipients_have_been_added')
-  rescue Submissions::CreateFromSubmitters::BaseError => e
+  rescue Submissions::CreateFromSubmitters::BaseError, Branching::InvalidRoute => e
     render turbo_stream: turbo_stream.replace(:submitters_error, partial: 'submissions/error',
                                                                  locals: { error: e.message }),
+           status: :unprocessable_content
+  rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotSaved => e
+    raise unless e.record.is_a?(Submission) &&
+                 e.record.errors.full_messages.include?('Page branching is not available for signing yet')
+
+    render turbo_stream: turbo_stream.replace(:submitters_error, partial: 'submissions/error',
+                                                                 locals: { error: e.record.errors.full_messages
+                                                                                          .to_sentence }),
            status: :unprocessable_content
   end
 
@@ -106,6 +118,31 @@ class SubmissionsController < ApplicationController
   end
 
   private
+
+  def show_branched
+    response.headers['Cache-Control'] = 'private, no-store'
+    @submission.with_lock do
+      authorize!(:read, @submission)
+      @submission = Submissions.preload_with_pages(@submission)
+      @branch_state, @branch_values, @branch_pending_owner = Branching::StaffView.call(@submission)
+      @branch_audit_ready = @submission.completed_at? && @submission.branching_locked_route.present? &&
+                            @branch_state['pending_field'].nil? && @submission.audit_trail_attachment.present? &&
+                            LockEvent.exists?(key: "audit_trail:#{@submission.id}", event_name: :complete)
+      @branch_fields = @submission.template_fields.filter_map do |field|
+        next field if field['areas'].blank?
+
+        areas = @branch_state['areas_by_field'][field['uuid']]
+        field.merge('areas' => areas.deep_dup) if areas
+      end
+      unless @submission.completed_at?
+        ActiveRecord::Associations::Preloader.new(records: [@submission],
+                                                  associations: [{ submitters: :start_form_submission_events }]).call
+      end
+      render :show, layout: 'plain'
+    end
+  rescue Branching::InvalidRoute
+    head :not_found
+  end
 
   def create_submissions(template, submissions_params, params)
     normalize_message_submitter_uuids!(params)

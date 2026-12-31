@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../branching/anchor_readiness'
+
 module Submitters
   module StartForm
     COOKIES_TTL = 12.hours
@@ -115,7 +117,7 @@ module Submitters
       return false if !is_otp_verified &&
                       request.cookie_jar.encrypted[:email_2fa_key] != AuthorizedForForm.email_2fa_key(submitter)
 
-      raise NotSaved unless submitter.save
+      raise NotSaved unless save_with_branch_readiness(submitter)
 
       enqueue_new_submitter_jobs(submitter) if is_new_record
 
@@ -129,6 +131,21 @@ module Submitters
       end
 
       true
+    end
+
+    # A new submitter may save its new submission and other defined recipients
+    # through Rails autosave. Check the complete set before the transaction
+    # commits and before callers enqueue creation events or set the cookie.
+    def save_with_branch_readiness(submitter)
+      return submitter.save unless submitter.new_record?
+
+      Submitter.transaction do
+        saved = submitter.save
+        if saved && !submitter.submission.template_page_branching.nil?
+          Branching::AnchorReadiness.call(submitter.submission)
+        end
+        saved
+      end
     end
 
     def enqueue_new_submitter_jobs(submitter)

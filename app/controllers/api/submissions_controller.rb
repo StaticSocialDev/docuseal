@@ -3,7 +3,8 @@
 module Api
   class SubmissionsController < ApiBaseController
     SUBMISSION_COLUMNS = %i[id name slug source submitters_order expire_at completed_at created_at updated_at
-                            archived_at variables template_id template_submitters created_by_user_id].freeze
+                            archived_at variables template_id template_submitters template_page_branching
+                            created_by_user_id].freeze
     TEMPLATE_COLUMNS = %i[id name external_id created_at updated_at folder_id submitters].freeze
 
     load_and_authorize_resource :template, only: :create
@@ -26,6 +27,11 @@ module Api
                    .preload(:created_by_user, :submitters, combined_document_attachment: :blob,
                                                            audit_trail_attachment: :blob)
       )
+      if params[:include].to_s.include?('fields') && submissions.any? do |submission|
+        !submission.template_page_branching.nil?
+      end
+        response.headers['Cache-Control'] = 'private, no-store'
+      end
 
       ActiveRecord::Associations::Preloader.new(
         records: submissions,
@@ -37,6 +43,8 @@ module Api
                                                 associations: { folder: :parent_folder }).call
 
       expires_at = Accounts.link_expires_at(current_account)
+
+      prepare_combined_documents(submissions)
 
       render json: {
         data: submissions.map do |s|
@@ -52,6 +60,21 @@ module Api
     end
 
     def show
+      unless @submission.template_page_branching.nil?
+        response.headers['Cache-Control'] = 'private, no-store'
+        @submission.submitters.where.not(completed_at: nil).find_each do |submitter|
+          Submissions::EnsureResultGenerated.call(submitter)
+        end
+        if @submission.completed_at?
+          Submissions::EnsureAuditGenerated.call(@submission)
+          if params[:include].to_s.include?('combined_document_url')
+            last_signer = @submission.submitters.where.not(completed_at: nil).order(:completed_at, :id).last
+            Submissions::EnsureCombinedGenerated.call(last_signer) if last_signer
+          end
+        end
+        return render json: Submissions::SerializeForApi.call(@submission, nil, params)
+      end
+
       submitters = @submission.submitters.preload(documents_attachments: :blob, attachments_attachments: :blob)
 
       submitters.each do |submitter|
@@ -65,6 +88,8 @@ module Api
       end
 
       render json: Submissions::SerializeForApi.call(@submission, submitters, params)
+    rescue Branching::InvalidRoute
+      head :unprocessable_content
     end
 
     def create
@@ -75,33 +100,23 @@ module Api
 
       submissions = create_submissions(@template, params)
 
-      WebhookUrls.enqueue_events(submissions, 'submission.created')
-
-      Submissions.send_signature_requests(submissions)
-
-      submissions.each do |submission|
-        if submission.submitters.all? { |s| s.viewer? || s.completed_at? } &&
-           Submissions.maybe_update_completed_at(submission)
-          last_submitter = submission.submitters.reject(&:viewer?).max_by(&:completed_at)
-        end
-
-        submission.submitters.each do |submitter|
-          next unless submitter.completed_at?
-
-          ProcessSubmitterCompletionJob.perform_async('submitter_id' => submitter.id,
-                                                      'is_last' => submitter == last_submitter,
-                                                      'send_invitation_email' => false)
-        end
-      end
+      process_created_submissions!(submissions)
 
       SearchEntries.enqueue_reindex(submissions)
 
       render json: build_create_json(submissions)
-    rescue Submitters::NormalizeValues::BaseError, Submissions::CreateFromSubmitters::BaseError,
+    rescue Submitters::NormalizeValues::BaseError, Submissions::CreateFromSubmitters::BaseError, Branching::InvalidRoute,
            Submitters::SubmitValues::ValidationError, DownloadUtils::UnableToDownload => e
       Rollbar.warning(e) if defined?(Rollbar)
 
       render json: { error: e.message }, status: :unprocessable_content
+    rescue Submitters::SubmitValues::CompletionPending => e
+      render json: { error: e.message }, status: :internal_server_error
+    rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotSaved => e
+      raise unless e.record.is_a?(Submission) &&
+                   e.record.errors.full_messages.include?('Page branching is not available for signing yet')
+
+      render json: { error: e.record.errors.full_messages.to_sentence }, status: :unprocessable_content
     end
 
     def update
@@ -136,6 +151,80 @@ module Api
     end
 
     private
+
+    def process_created_submissions!(submissions)
+      post_create_error = nil
+      attempt_post_create = lambda do |&action|
+        action.call
+      rescue StandardError => e
+        # Creation has already committed. If a branched recipient was created
+        # completed, keep attempting independent follow-up work below.
+        raise unless submissions.any? do |submission|
+          submission.template_page_branching.present? && submission.submitters.any?(&:completed_at?)
+        end
+
+        post_create_error ||= e
+      end
+      attempt_post_create.call { WebhookUrls.enqueue_events(submissions, 'submission.created') }
+      attempt_post_create.call { Submissions.send_signature_requests(submissions) }
+
+      submissions.each do |submission|
+        if submission.template_page_branching.nil?
+          queue_unbranched_completions(submission)
+        else
+          post_create_error = queue_branched_completions(submission, post_create_error)
+        end
+      end
+
+      return unless post_create_error
+
+      Rails.logger.error("Branched request post-creation action failed: #{post_create_error.class}")
+      raise Submitters::SubmitValues::CompletionPending,
+            'The request was saved, but processing may be delayed. Please contact the sender.',
+            cause: post_create_error
+    end
+
+    def queue_branched_completions(submission, post_create_error)
+      submission.submitters.select(&:completed_at?).each do |submitter|
+        work = BranchCompletionWork.find_by!(submitter:)
+        job_id = ProcessSubmitterCompletionJob.perform_async('submitter_id' => submitter.id,
+                                                             'is_last' => work.is_last,
+                                                             'branch_completion_work_id' => work.id)
+        raise 'Completion job was not queued' if job_id.blank?
+      rescue StandardError => e
+        Rails.logger.error("Branch completion for submitter #{submitter.id} could not be queued: #{e.class}")
+        post_create_error ||= e
+      end
+      post_create_error
+    end
+
+    def queue_unbranched_completions(submission)
+      if submission.submitters.all? { |s| s.viewer? || s.completed_at? } &&
+         Submissions.maybe_update_completed_at(submission)
+        last_submitter = submission.submitters.reject(&:viewer?).max_by(&:completed_at)
+      end
+
+      submission.submitters.each do |submitter|
+        next unless submitter.completed_at?
+
+        ProcessSubmitterCompletionJob.perform_async('submitter_id' => submitter.id,
+                                                    'is_last' => submitter == last_submitter,
+                                                    'send_invitation_email' => false)
+      end
+    end
+
+    def prepare_combined_documents(submissions)
+      return unless params[:include].to_s.include?('combined_document_url')
+
+      submissions.each do |submission|
+        next if submission.template_page_branching.nil? || !submission.completed_at?
+
+        last_signer = submission.submitters.select(&:completed_at?).max_by do |signer|
+          [signer.completed_at, signer.id]
+        end
+        Submissions::EnsureCombinedGenerated.call(last_signer) if last_signer
+      end
+    end
 
     def assign_submission_attrs(submission, attrs)
       archived = attrs.key?(:archived) ? attrs[:archived] : attrs[:archived_at]
@@ -213,6 +302,18 @@ module Api
       json
     end
 
+    def branch_prepare_for(template, attachments)
+      return unless template.page_branching
+
+      lambda do |submission|
+        Submissions::NormalizeParamUtils.save_default_value_attachments!(attachments, submission.submitters)
+        submission.submitters.select(&:completed_at?).each do |submitter|
+          Submitters::SubmitValues.maybe_invite_via_field(submitter, request)
+          SubmissionEvents.create_with_tracking_data(submitter, 'api_complete_form', request)
+        end
+      end
+    end
+
     def create_submissions(template, params)
       is_send_email = !params[:send_email].in?(['false', false])
 
@@ -228,21 +329,25 @@ module Api
         submissions_attrs, attachments =
           Submissions::NormalizeParamUtils.normalize_submissions_params!(submissions_params, template, purpose: :api)
 
+        branch_prepare = branch_prepare_for(template, attachments)
         submissions = Submissions.create_from_submitters(
           template:,
           user: current_user,
           source: :api,
           submitters_order: params[:submitters_order] || params[:order] || 'preserved',
           submissions_attrs:,
-          params:
+          params:,
+          branch_prepare:
         )
 
         submitters = submissions.flat_map(&:submitters)
 
-        Submissions::NormalizeParamUtils.save_default_value_attachments!(attachments, submitters)
+        Submissions::NormalizeParamUtils.save_default_value_attachments!(attachments, submitters) unless branch_prepare
 
-        submitters.each do |submitter|
-          if submitter.completed_at?
+        unless branch_prepare
+          submitters.each do |submitter|
+            next unless submitter.completed_at?
+
             Submitters::SubmitValues.maybe_invite_via_field(submitter, request)
             SubmissionEvents.create_with_tracking_data(submitter, 'api_complete_form', request)
           end

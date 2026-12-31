@@ -176,6 +176,10 @@ module SearchEntries
   end
 
   def build_submitter_values_string(submitter)
+    # Branch answers can remain stored after the route changes. Avoid putting
+    # them into new search indexes; older index rows still need safe searches.
+    return '' unless submitter.submission.template_page_branching.nil?
+
     values =
       submitter.values.values.flatten.filter_map do |v|
         next if !v.is_a?(String) || v.length > MAX_VALUE_LENGTH || UUID_REGEXP.match?(v)

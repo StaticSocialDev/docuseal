@@ -8,7 +8,7 @@
     :tabindex="submittable && !isNativeInputField ? 0 : undefined"
     :aria-label="submittable && !isNativeInputField ? fieldAreaLabel : undefined"
     @keydown.enter.prevent="submittable && !isNativeInputField ? $el.click() : undefined"
-    @keydown.space.prevent="submittable && !isNativeInputField ? $el.click() : undefined"
+    @keydown.space="handleAreaSpace"
   >
     <div
       v-if="(!withFieldPlaceholder || !field.name || field.type === 'cells') && !isActive && !isValueSet && field.type !== 'checkbox' && submittable && !area.option_uuid"
@@ -182,7 +182,7 @@
         class="aspect-square base-checkbox"
         :class="{ '!w-auto !h-full': area.w > area.h, '!w-full !h-auto': area.w <= area.h }"
         :checked="!!modelValue && modelValue.includes(optionValue(option))"
-        @change="updateMultipleSelectValue(optionValue(option))"
+        @click="updateMultipleSelectValue(optionValue(option))"
       >
       <IconCheck
         v-else-if="!!modelValue && modelValue.includes(optionValue(option))"
@@ -615,6 +615,12 @@ export default {
     })
   },
   methods: {
+    handleAreaSpace (event) {
+      if (this.isNativeInputField) return
+
+      event.preventDefault()
+      if (this.submittable) this.$el.click()
+    },
     optionValue (option) {
       if (option) {
         if (option.value) {

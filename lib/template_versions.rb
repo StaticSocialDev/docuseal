@@ -6,7 +6,7 @@ module TemplateVersions
     include: { author: { only: %i[email], methods: %i[full_name] } }
   }.freeze
 
-  DATA_FIELDS = %i[name schema submitters variables_schema fields].freeze
+  DATA_FIELDS = %i[name schema submitters variables_schema fields page_branching].freeze
 
   module_function
 
@@ -24,6 +24,7 @@ module TemplateVersions
 
   def serialize(version)
     data = version.data.dup
+    data['page_branching'] = nil unless data.key?('page_branching')
 
     data['documents'] = serialize_documents(version.template, data['schema'].to_a)
     data['dynamic_documents'] = serialize_dynamic_documents(version.template, data['dynamic_documents'].to_a)

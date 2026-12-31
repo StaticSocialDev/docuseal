@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/active_signer_upload'
+
 class SubmitFormUploadController < ActionController::API
   include ActionController::Cookies
   include ActiveStorage::SetCurrent
@@ -31,7 +33,11 @@ class SubmitFormUploadController < ActionController::API
       metadata = { analyzed: true, identified: true, width: image.width, height: image.height }
     end
 
-    attachment = Submitters.create_attachment!(@submitter, file, metadata:)
+    attachment = if @submitter.submission.template_page_branching.nil?
+                   Submitters.create_attachment!(@submitter, file, metadata:)
+                 else
+                   create_branched_attachment!(file, metadata)
+                 end
 
     if params[:remember_signature] == 'true' && @submitter.email.present?
       cookies.permanent.encrypted[:signature_uuids] = build_new_cookie_signatures_json(@submitter, attachment)
@@ -42,9 +48,31 @@ class SubmitFormUploadController < ActionController::API
     Rollbar.error(e) if defined?(Rollbar)
 
     render json: { error: e.message }, status: :unprocessable_content
+  rescue Branching::ActiveSignerUpload::Unavailable
+    render json: { error: 'This signing request is no longer available.' }, status: :unprocessable_content
   end
 
   private
+
+  # Upload outside the row lock, then recheck the signer and attach under the
+  # same submission lock used by branched signing and final cleanup.
+  def create_branched_attachment!(file, metadata)
+    blob = Submitters.create_attachment_blob!(file, metadata:)
+    attached = false
+    attachment = Branching::ActiveSignerUpload.with_signer(@submitter, current_user:, request:) do |signer|
+      ActiveStorage::Attachment.create!(blob:, name: 'attachments', record: signer)
+    end
+    attached = true
+    attachment
+  ensure
+    discard_unattached_upload(blob) if blob && !attached
+  end
+
+  def discard_unattached_upload(blob)
+    blob.purge unless blob.attachments.exists?
+  rescue StandardError => e
+    Rails.logger.warn("Could not remove rejected upload: #{e.class}")
+  end
 
   def load_submitter
     @submitter = Submitter.find_by!(slug: params[:submit_form_slug])

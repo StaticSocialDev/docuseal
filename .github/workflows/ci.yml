@@ -132,6 +132,10 @@ jobs:
       - name: Install packages
         run: apk add --no-cache build-base git libpq-dev yaml-dev nodejs yarn tar zstd gzip wget unzip vips leptonica chromium
       - uses: actions/checkout@v4
+      - name: Check branching editor and signer retry
+        run: |
+          node --test spec/javascript/page_branching_logic_test.mjs spec/javascript/page_branching_interop_test.mjs
+          node spec/javascript/signer_save_failure_check.cjs
       - name: Cache node_modules
         uses: actions/cache@v4
         with:
@@ -156,6 +160,8 @@ jobs:
           unzip -q pdfium-linux.zip -d /tmp/pdfium-linux
           cp /tmp/pdfium-linux/lib/libpdfium.so /usr/lib/libpdfium.so
           rm -rf pdfium-linux.zip /tmp/pdfium-linux
+      - name: Check multi-select navigation in browser
+        run: node spec/javascript/multiselect_browser_check.cjs
       - name: Run
         env:
           RAILS_ENV: test

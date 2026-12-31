@@ -1177,7 +1177,7 @@ export default {
       this.baseFetch(`/templates/${this.template.id}/documents_modify`, {
         method: 'POST',
         body: JSON.stringify({ documents: this.buildPayload(this.layout) }),
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json', 'X-Branching-Revision': this.template.branching_revision || '' }
       }).then(async (resp) => {
         if (resp.ok) {
           this.$emit('saved', await resp.json())

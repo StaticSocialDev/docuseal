@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/preserve_existing_submissions'
+
 # == Schema Information
 #
 # Table name: templates
@@ -48,6 +50,7 @@ class Template < ApplicationRecord
   has_one :search_entry, as: :record, inverse_of: :record, dependent: :destroy if SearchEntry.table_exists?
 
   before_validation :maybe_set_default_folder, on: :create
+  before_update :preserve_existing_submissions_before_branching, if: :enabling_page_branching?
 
   attribute :preferences, :string, default: -> { {} }
   attribute :fields, :string, default: -> { [] }
@@ -57,6 +60,7 @@ class Template < ApplicationRecord
   attribute :source, :string, default: 'native'
 
   serialize :preferences, coder: JSON
+  serialize :page_branching, coder: JSON
   serialize :fields, coder: JSON
   serialize :variables_schema, coder: JSON
   serialize :schema, coder: JSON
@@ -92,6 +96,14 @@ class Template < ApplicationRecord
   end
 
   private
+
+  def enabling_page_branching?
+    will_save_change_to_page_branching? && page_branching_in_database.nil? && !page_branching.nil?
+  end
+
+  def preserve_existing_submissions_before_branching
+    Branching::PreserveExistingSubmissions.call(self)
+  end
 
   def maybe_set_default_folder
     self.folder ||= account.default_template_folder

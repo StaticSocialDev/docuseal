@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/visible_pages'
+
 class SubmitFormDownloadController < ApplicationController
+  include BranchPartialAccess
+
   skip_before_action :authenticate_user!
   skip_authorization_check
 
@@ -9,6 +13,7 @@ class SubmitFormDownloadController < ApplicationController
   def index
     @submitter = Submitter.find_by!(slug: params[:submit_form_slug])
 
+    return branch_index unless @submitter.submission.template_page_branching.nil?
     return redirect_to submit_form_documents_path(@submitter.slug) if @submitter.completed_at?
 
     return head :unprocessable_content if @submitter.declined_at? ||
@@ -39,5 +44,27 @@ class SubmitFormDownloadController < ApplicationController
     end
 
     render json: urls
+  end
+
+  private
+
+  def branch_index
+    response.headers['Cache-Control'] = 'private, no-store'
+    submission = @submitter.submission
+    submission.with_lock do
+      signer = submission.submitters.find_by(id: @submitter.id, slug: params[:submit_form_slug])
+      raise Branching::InvalidRoute, 'The signer is unavailable' unless signer
+      return redirect_to submit_form_documents_path(signer.slug) if signer.completed_at?
+
+      authorize_branch_partial!(submission, signer)
+      state = Branching::VisiblePages.call(signer)
+      raise Branching::InvalidRoute, 'No pages are available' if state['pages'].empty?
+
+      grant = signer.signed_id(expires_in: FILES_TTL, purpose: :branch_partial_file)
+      name = (submission.name.presence || submission.template&.name.presence || 'document').tr('/', '-')
+      render json: [submit_form_branch_partial_path(signer.slug, grant:, filename: "#{name}.pdf")]
+    end
+  rescue Branching::InvalidRoute
+    head :unprocessable_content
   end
 end

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative '../../lib/branching/active_signer_upload'
+
 class SubmitFormPrefillAttachmentsController < ActionController::API
   include ActiveStorage::SetCurrent
 
@@ -16,9 +18,17 @@ class SubmitFormPrefillAttachmentsController < ActionController::API
 
     source_attachment = ActiveStorage::Attachment.find_by!(uuid:)
 
-    attachment = @submitter.attachments_attachments.find_or_create_by!(blob_id: source_attachment.blob_id)
+    attachment = if @submitter.submission.template_page_branching.nil?
+                   @submitter.attachments_attachments.find_or_create_by!(blob_id: source_attachment.blob_id)
+                 else
+                   Branching::ActiveSignerUpload.with_signer(@submitter, current_user:, request:) do |signer|
+                     signer.attachments_attachments.find_or_create_by!(blob_id: source_attachment.blob_id)
+                   end
+                 end
 
     render json: attachment.as_json(only: %i[uuid created_at], methods: %i[url filename content_type])
+  rescue Branching::ActiveSignerUpload::Unavailable
+    render json: { error: 'This signing request is no longer available.' }, status: :unprocessable_content
   end
 
   private

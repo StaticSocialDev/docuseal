@@ -39,7 +39,7 @@
               :values="values"
               :field="item.field"
               :area="item.area"
-              :submittable="true"
+              :submittable="!isSubmitting"
               :page-width="1400"
               :page-height="(1400.0 / pageElem.offsetWidth) * pageElem.offsetHeight"
               :field-index="item.fieldIndex"
@@ -96,6 +96,11 @@ export default {
   },
   inject: ['t'],
   props: {
+    isSubmitting: {
+      type: Boolean,
+      required: false,
+      default: false
+    },
     loadTextRuns: {
       type: Function,
       required: true

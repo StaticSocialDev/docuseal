@@ -55,7 +55,7 @@ class StartFormController < ApplicationController
 
       if require_link_2fa?(@template, @submitter)
         handle_require_2fa(@template, @submitter)
-      elsif @submitter.errors.blank? && @submitter.save
+      elsif @submitter.errors.blank? && Submitters::StartForm.save_with_branch_readiness(@submitter)
         Submitters::StartForm.enqueue_new_submitter_jobs(@submitter) if is_new_record
 
         Submitters::StartForm.assign_start_form_cookie(@submitter, request)
@@ -65,6 +65,9 @@ class StartFormController < ApplicationController
         render :show, status: :unprocessable_content
       end
     end
+  rescue Branching::InvalidRoute => e
+    @error_message = e.message
+    render :show, status: :unprocessable_content
   end
 
   def completed
