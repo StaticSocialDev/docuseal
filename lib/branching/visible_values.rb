@@ -25,7 +25,8 @@ module Branching
       signers.each_with_object({}) do |signer, values|
         raise InvalidRoute, 'Signer values must be a map' unless signer.values.is_a?(Hash)
 
-        signer.values.each do |uuid, value|
+        saved_values = signer.values
+        saved_values.each do |uuid, value|
           field = fields_by_id[uuid]
           next unless field && field['submitter_uuid'] == signer.uuid
           next if field['areas'].present? && !areas.key?(uuid)

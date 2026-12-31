@@ -22,9 +22,9 @@ module Branching
       schema = Submissions.filtered_conditions_schema(submission, values:, include_submitter_uuid:)
       allowed_documents = schema.pluck('attachment_uuid').to_set
       pages = state.fetch('pages') + state.fetch('output_pages', [])
-      unless pages.all? { |page| allowed_documents.include?(page['attachment_uuid']) }
-        raise InvalidRoute, 'The selected route conflicts with document conditions'
-      end
+      return if pages.all? { |page| allowed_documents.include?(page['attachment_uuid']) }
+
+      raise InvalidRoute, 'The selected route conflicts with document conditions'
     end
   end
 end

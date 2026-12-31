@@ -17,7 +17,7 @@ class SubmitFormValuesController < ApplicationController
                               @submitter.submission.expired? ||
                               !Submitters::AuthorizedForForm.call(@submitter, current_user, request)
 
-    return render_branch_value if !@submitter.submission.template_page_branching.nil?
+    return render_branch_value unless @submitter.submission.template_page_branching.nil?
 
     value = @submitter.values[params['field_uuid']]
     attachment = @submitter.attachments.where(created_at: params[:after]..).find_by(uuid: value) if value.present?

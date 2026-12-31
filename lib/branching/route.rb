@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'set'
 require_relative 'invalid_route'
 
 module Branching
@@ -117,9 +116,9 @@ module Branching
 
       count = @documents[page['attachment_uuid']]
       index = page['page']
-      unless count.is_a?(Integer) && index.is_a?(Integer) && index >= 0 && index < count
-        raise InvalidRoute, 'Unknown source page'
-      end
+      return if count.is_a?(Integer) && index.is_a?(Integer) && index >= 0 && index < count
+
+      raise InvalidRoute, 'Unknown source page'
     end
 
     def validate_choice!(node, field_index)
@@ -141,13 +140,14 @@ module Branching
       end
 
       choices = node['choices']
-      unless choices.is_a?(Hash) && choices.keys.all? { |id| id.is_a?(String) } && choices.keys.sort == ids.sort
-        raise InvalidRoute, 'Map every anchor option'
-      end
+      return if choices.is_a?(Hash) && choices.keys.all?(String) && choices.keys.sort == ids.sort
+
+      raise InvalidRoute, 'Map every anchor option'
     end
 
     def topological_order(nodes, edges)
-      indegree = nodes.keys.each_with_object({}) { |id, acc| acc[id] = 0 }
+      indegree = {}
+      nodes.each_key { |id| indegree[id] = 0 }
       edges.each_value { |targets| targets.each { |id| indegree[id] += 1 } }
       ready = indegree.select { |_id, degree| degree.zero? }.keys
       order = []
@@ -206,7 +206,7 @@ module Branching
 
     def anchor_options_by_page(nodes, field_index)
       fields_on_page = Hash.new { |hash, key| hash[key] = Set.new }
-      anchor_ids = nodes.values.select { |node| node['type'] == 'choice' }.map { |node| node['field_uuid'] }.uniq
+      anchor_ids = nodes.values.select { |node| node['type'] == 'choice' }.map { |node| node.fetch('field_uuid') }.uniq
       anchor_ids.each do |field_id|
         field = field_index.fetch(field_id)
         option_ids = field.fetch('options').map { |option| option['uuid'] }
@@ -214,7 +214,7 @@ module Branching
           raise InvalidRoute, 'Anchor has an invalid area' unless valid_area?(area)
 
           option_id = area['option_uuid']
-          raise InvalidRoute, 'Anchor area references an unknown option' if option_id && !option_ids.include?(option_id)
+          raise InvalidRoute, 'Anchor area references an unknown option' if option_id && !option_ids.index(option_id)
 
           placed_options = option_id ? [option_id] : option_ids
           placed_options.each { |id| fields_on_page[[area['attachment_uuid'], area['page']]].add([field_id, id]) }

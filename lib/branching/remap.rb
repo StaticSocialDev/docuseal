@@ -6,6 +6,8 @@ module Branching
   # Clone operations assign new IDs to fields and document attachments. Keep
   # unresolved references intact so route validation can identify them later.
   module Remap
+    OUTPUT_PAGE_KEYS = %w[from to].freeze
+
     module_function
 
     def field_ids(graph, replacements)
@@ -52,7 +54,7 @@ module Branching
         mappings.each do |mapping|
           next unless mapping.is_a?(Hash)
 
-          %w[from to].each { |key| yield mapping[key] if mapping[key].is_a?(Hash) }
+          OUTPUT_PAGE_KEYS.each { |key| yield mapping[key] if mapping[key].is_a?(Hash) }
         end
       end
     end

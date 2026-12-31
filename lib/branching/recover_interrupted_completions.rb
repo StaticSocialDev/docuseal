@@ -27,7 +27,7 @@ module Branching
                                               side_effects_started_at: nil, finished_at: nil)
                                        .where.not(processing_token: nil)
                                        .where.not(worker_backend_pid: nil)
-                                       .where('processing_started_at <= ?', cutoff)
+                                       .where(processing_started_at: ..cutoff)
                                        .where('id > ?', after_id)
                                        .order(:id).limit(BATCH_SIZE).to_a
       counts = Hash.new(0)

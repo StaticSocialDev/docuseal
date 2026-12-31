@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative '../../lib/branching/convert_checkbox_group'
+require_relative '../../../lib/branching/convert_checkbox_group'
 
 RSpec.describe Branching::ConvertCheckboxGroup do
   let(:author) { create(:user) }

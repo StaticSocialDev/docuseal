@@ -28,7 +28,7 @@ module Branching
     # Temporary callers publish one artifact and then release the claim, so
     # the completion job remains responsible for downstream notifications.
     def with_temporary(work, key:, timeout:, interval:, on_complete:, on_wait:, finished_error:, timeout_error:,
-                       on_finished: nil)
+                       on_finished: nil, &)
       raise Invalid, 'A completion work record is required' unless work
 
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
@@ -40,25 +40,13 @@ module Branching
         claimed = false
         result = nil
         attempt = lambda do |backend_pid|
-          token = backend_pid ? work.claim_processing!(worker_backend_pid: backend_pid) : work.claim_processing!
-          if token
-            claimed = true
-            begin
-              result = yield(token)
-            ensure
-              work.release_before_side_effects!(token)
-            end
-          end
+          token = claim_processing(work, backend_pid)
+          next unless token
+
+          claimed = true
+          result = with_release(work, token, &)
         end
-        if WorkerSession.enabled?
-          begin
-            WorkerSession.with_owner(work) { |pid| attempt.call(pid) }
-          rescue WorkerSession::Busy
-            # Another guarded owner is active; wait for its event or claim.
-          end
-        else
-          attempt.call(nil)
-        end
+        attempt_with_owner(work, attempt)
         return result if claimed
 
         work.reload
@@ -72,5 +60,30 @@ module Branching
         sleep interval
       end
     end
+
+    def attempt_with_owner(work, attempt)
+      if WorkerSession.enabled?
+        begin
+          WorkerSession.with_owner(work) { |pid| attempt.call(pid) }
+        rescue WorkerSession::Busy
+          # Another guarded owner is active; wait for its event or claim.
+        end
+      else
+        attempt.call(nil)
+      end
+    end
+    private_class_method :attempt_with_owner
+
+    def claim_processing(work, backend_pid)
+      backend_pid ? work.claim_processing!(worker_backend_pid: backend_pid) : work.claim_processing!
+    end
+    private_class_method :claim_processing
+
+    def with_release(work, token)
+      yield(token)
+    ensure
+      work.release_before_side_effects!(token)
+    end
+    private_class_method :with_release
   end
 end

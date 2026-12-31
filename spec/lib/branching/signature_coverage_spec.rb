@@ -6,11 +6,11 @@ require_relative '../../../lib/branching/signature_coverage'
 RSpec.describe Branching::SignatureCoverage do
   let(:roles) { [{ 'uuid' => 'customer', 'name' => 'Customer' }, { 'uuid' => 'second', 'name' => 'Second' }] }
   let(:page) { ->(document, index) { { 'attachment_uuid' => document, 'page' => index } } }
-  let(:area) {
-    ->(document, index) {
+  let(:area) do
+    lambda { |document, index|
       page.call(document, index).merge('x' => 0.1, 'y' => 0.2, 'w' => 0.3, 'h' => 0.1)
     }
-  }
+  end
   let(:fields) do
     [{ 'type' => 'signature', 'submitter_uuid' => 'customer', 'required' => true,
        'areas' => [area.call('a', 0)] },

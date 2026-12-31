@@ -10,8 +10,8 @@ raise 'Use an empty disposable docuseal_signer_check test database' unless
   !Account.exists?
 
 queued = []
-WebhookUrls.define_singleton_method(:enqueue_events) { |_record, _event| }
-SearchEntries.define_singleton_method(:enqueue_reindex) { |_record| }
+WebhookUrls.define_singleton_method(:enqueue_events) { |_record, _event| nil }
+SearchEntries.define_singleton_method(:enqueue_reindex) { |_record| nil }
 ProcessSubmitterCompletionJob.define_singleton_method(:perform_async) do |args|
   queued << args
   'fictional-job-id'
@@ -58,7 +58,7 @@ params = lambda do |values, completed: false|
 end
 fixture = lambda do
   submission = Submission.new(template:, account:, template_submitters: template.submitters.deep_dup)
-  submission.define_singleton_method(:page_branching_not_ready) {}
+  submission.define_singleton_method(:page_branching_not_ready) { nil }
   submission.define_singleton_method(:recheck_page_branching_before_create) { Template.lock.find(template_id) }
   submission.save!
   customer = submission.submitters.create!(account:, uuid: customer_role, values: {})
@@ -67,7 +67,7 @@ fixture = lambda do
 end
 saved_message = 'Your signature was saved, but processing may be delayed. Please contact the sender.'
 
-%w[search webhook].each do |failure|
+def check_post_commit(failure, fixture:, params:, request:, anchor:, detail:, saved_message:, queued:)
   submission, signer = fixture.call
   if failure == 'search'
     Submitters::SubmitValues.call(signer, params.call({ anchor => 'Entity' }), request)
@@ -100,7 +100,7 @@ saved_message = 'Your signature was saved, but processing may be delayed. Please
   puts "#{failure} error: signed state retained and completion work queued once."
 end
 
-%w[raise nil success].each do |outcome|
+def check_completion_queue(outcome, fixture:, params:, request:, anchor:, detail:, saved_message:)
   submission, signer = fixture.call
   Submitters::SubmitValues.call(signer, params.call({ anchor => 'Entity' }), request)
   original = ProcessSubmitterCompletionJob.method(:perform_async)
@@ -134,4 +134,12 @@ end
   ensure
     ProcessSubmitterCompletionJob.define_singleton_method(:perform_async, original)
   end
+end
+
+%w[search webhook].each do |failure|
+  check_post_commit(failure, fixture:, params:, request:, anchor:, detail:, saved_message:, queued:)
+end
+
+%w[raise nil success].each do |outcome|
+  check_completion_queue(outcome, fixture:, params:, request:, anchor:, detail:, saved_message:)
 end

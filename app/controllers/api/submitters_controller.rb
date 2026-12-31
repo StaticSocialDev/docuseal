@@ -47,16 +47,7 @@ module Api
       # Keep the original update atomic: a rejected API request must not save
       # a snapshot. Remember the fields used for normalization so that a
       # concurrent template edit or branch conversion cannot replace them.
-      snapshot_source = if submission.template_id? &&
-                           (submission.template_fields.blank? || submission.template_schema.nil?)
-                          {
-                            fields: (submission.template_fields || submission.template.fields).deep_dup,
-                            schema: (submission.template_schema || submission.template.schema).deep_dup,
-                            variables_schema: (submission.variables_schema ||
-                                               submission.template.variables_schema)&.deep_dup,
-                            submitters: submission.template_submitters.deep_dup
-                          }
-                        end
+      snapshot_source = snapshot_source_for(submission)
       role = submission.template_submitters.find { |e| e['uuid'] == @submitter.uuid }['name']
 
       normalized_params, new_attachments = Submissions::NormalizeParamUtils.normalize_submitter_params!(
@@ -71,29 +62,7 @@ module Api
 
       assign_submitter_attrs(@submitter, normalized_params)
 
-      ApplicationRecord.transaction do
-        if snapshot_source
-          current = Submission.lock.find(submission.id)
-          current_template = current.template
-          unchanged = (current.template_fields || current_template.fields) == snapshot_source[:fields] &&
-                      (current.template_schema || current_template.schema) == snapshot_source[:schema] &&
-                      (current.variables_schema || current_template.variables_schema) ==
-                      snapshot_source[:variables_schema] &&
-                      current.template_submitters == snapshot_source[:submitters]
-          raise Submitters::SubmitValues::ValidationError, 'Request fields changed; retry the update' unless unchanged
-        end
-
-        Submissions::NormalizeParamUtils.save_default_value_attachments!(new_attachments, [@submitter])
-
-        @submitter.save!
-
-        @submitter.submission.save!
-
-        if @submitter.completed_at?
-          Submitters::SubmitValues.maybe_invite_via_field(@submitter, request)
-          SubmissionEvents.create_with_tracking_data(@submitter, 'api_complete_form', request)
-        end
-      end
+      save_unbranched_update!(submission, snapshot_source, new_attachments)
 
       if @submitter.completed_at?
         is_last = Submissions.maybe_update_completed_at(@submitter.submission)
@@ -128,6 +97,45 @@ module Api
     end
 
     private
+
+    def snapshot_source_for(submission)
+      return unless submission.template_id? && (submission.template_fields.blank? || submission.template_schema.nil?)
+
+      {
+        fields: (submission.template_fields || submission.template.fields).deep_dup,
+        schema: (submission.template_schema || submission.template.schema).deep_dup,
+        variables_schema: (submission.variables_schema || submission.template.variables_schema)&.deep_dup,
+        submitters: submission.template_submitters.deep_dup
+      }
+    end
+
+    def validate_snapshot!(submission, snapshot_source)
+      current = Submission.lock.find(submission.id)
+      current_template = current.template
+      unchanged = (current.template_fields || current_template.fields) == snapshot_source[:fields] &&
+                  (current.template_schema || current_template.schema) == snapshot_source[:schema] &&
+                  (current.variables_schema || current_template.variables_schema) ==
+                  snapshot_source[:variables_schema] &&
+                  current.template_submitters == snapshot_source[:submitters]
+      raise Submitters::SubmitValues::ValidationError, 'Request fields changed; retry the update' unless unchanged
+    end
+
+    def save_unbranched_update!(submission, snapshot_source, new_attachments)
+      ApplicationRecord.transaction do
+        validate_snapshot!(submission, snapshot_source) if snapshot_source
+
+        Submissions::NormalizeParamUtils.save_default_value_attachments!(new_attachments, [@submitter])
+
+        @submitter.save!
+
+        @submitter.submission.save!
+
+        if @submitter.completed_at?
+          Submitters::SubmitValues.maybe_invite_via_field(@submitter, request)
+          SubmissionEvents.create_with_tracking_data(@submitter, 'api_complete_form', request)
+        end
+      end
+    end
 
     def maybe_return_submitter_error
       if @submitter.completed_at? || @submitter.submission.completed_at?
@@ -171,32 +179,46 @@ module Api
       @submitter = Branching::RouteLock.with_submitter(
         @submitter.id, after_validation: finalize, allow_field_config_changes: true
       ) do |signer, submission|
-        signer.association(:submission).target = submission
-        authorize!(:update, signer)
-        raise Branching::InvalidRoute, 'Recipient has already declined' if signer.declined_at?
-        unless submission.template_fields == source_fields
-          raise Branching::InvalidRoute,
-                'Request fields changed; retry the update'
-        end
-        if normalized[:completed] && !Submitters::AuthorizedForForm.pass_submitters_order?(signer)
-          raise Branching::InvalidRoute, 'The previous signer must complete first'
-        end
-
-        Submissions::CreateFromSubmitters.maybe_set_template_fields(submission, [normalized],
-                                                                    default_submitter_uuid: signer.uuid)
-        assign_submitter_attrs(signer, normalized, branch_completion: true)
-        Submissions::NormalizeParamUtils.save_default_value_attachments!(attachments, [signer])
-        signer.save!
-        submission.save!
-        submission.submitters.reload
-        Branching::AnchorReadiness.call(submission) unless submission.branching_locked_route
-        if signer.completed_at?
-          Submitters::SubmitValues.maybe_invite_via_field(signer, request)
-          SubmissionEvents.create_with_tracking_data(signer, 'api_complete_form', request)
-        end
+        update_branched_signer!(signer, submission, source_fields, normalized, attachments)
         signer
       end
 
+      finish_branched_update!(normalized, completion_work_id, is_last, cleaned_signer_ids)
+      render json: Submitters::SerializeForApi.call(@submitter, with_template: false, with_urls: true,
+                                                                with_events: false, params:)
+    rescue Submitters::SubmitValues::CompletionPending => e
+      render json: { error: e.message }, status: :internal_server_error
+    rescue Branching::InvalidRoute, Submitters::SubmitValues::RequiredFieldError => e
+      render json: { error: e.message }, status: :unprocessable_content
+    end
+
+    def update_branched_signer!(signer, submission, source_fields, normalized, attachments)
+      signer.association(:submission).target = submission
+      authorize!(:update, signer)
+      raise Branching::InvalidRoute, 'Recipient has already declined' if signer.declined_at?
+      unless submission.template_fields == source_fields
+        raise Branching::InvalidRoute,
+              'Request fields changed; retry the update'
+      end
+      if normalized[:completed] && !Submitters::AuthorizedForForm.pass_submitters_order?(signer)
+        raise Branching::InvalidRoute, 'The previous signer must complete first'
+      end
+
+      Submissions::CreateFromSubmitters.maybe_set_template_fields(submission, [normalized],
+                                                                  default_submitter_uuid: signer.uuid)
+      assign_submitter_attrs(signer, normalized, branch_completion: true)
+      Submissions::NormalizeParamUtils.save_default_value_attachments!(attachments, [signer])
+      signer.save!
+      submission.save!
+      submission.submitters.reload
+      Branching::AnchorReadiness.call(submission) unless submission.branching_locked_route
+      return unless signer.completed_at?
+
+      Submitters::SubmitValues.maybe_invite_via_field(signer, request)
+      SubmissionEvents.create_with_tracking_data(signer, 'api_complete_form', request)
+    end
+
+    def finish_branched_update!(normalized, completion_work_id, is_last, cleaned_signer_ids)
       if @submitter.completed_at?
         begin
           job_id = ProcessSubmitterCompletionJob.perform_async('submitter_id' => @submitter.id, 'is_last' => is_last,
@@ -214,12 +236,6 @@ module Api
       Submitter.where(id: cleaned_signer_ids - [@submitter.id]).find_each do |signer|
         SearchEntries.enqueue_reindex(signer)
       end
-      render json: Submitters::SerializeForApi.call(@submitter, with_template: false, with_urls: true,
-                                                                with_events: false, params:)
-    rescue Submitters::SubmitValues::CompletionPending => e
-      render json: { error: e.message }, status: :internal_server_error
-    rescue Branching::InvalidRoute, Submitters::SubmitValues::RequiredFieldError => e
-      render json: { error: e.message }, status: :unprocessable_content
     end
 
     def maybe_filter_by_completed_at(submitters, params)

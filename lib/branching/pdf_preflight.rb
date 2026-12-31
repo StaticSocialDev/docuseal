@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'set'
 require 'stringio'
 require_relative 'route'
 require_relative 'output_pages'

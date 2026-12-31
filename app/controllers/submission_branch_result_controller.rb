@@ -11,7 +11,7 @@ class SubmissionBranchResultController < ApplicationController
     response.headers['Cache-Control'] = 'private, no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
     Branching::StaffResult.call(@submission, combined: params[:kind] == 'combined',
-                                             authorize: ->(submission) {
+                                             authorize: lambda { |submission|
                                                authorize!(:read, submission)
                                              }) do |attachment, filename|
       authorize_branch_attachment!(attachment)

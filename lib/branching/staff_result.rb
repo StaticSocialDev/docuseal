@@ -19,18 +19,8 @@ module Branching
         end
         raise InvalidRoute, 'No signer has completed' unless signer
 
-        attachment = if combined
-                       Submissions::EnsureCombinedGenerated.call(signer)
-                     else
-                       results = Submissions::EnsureResultGenerated.call(signer).to_a
-                       if results.one? && results.first.metadata['original_uuid'] == ResultPdf.output_uuid(submission)
-                         results.first
-                       end
-                     end
-        unless attachment && attachment.blob.content_type == 'application/pdf'
-          raise InvalidRoute,
-                'The selected result is unavailable'
-        end
+        attachment = selected_attachment(submission, signer, combined:)
+        validate_pdf!(attachment)
 
         completed = submission.with_lock do
           authorize.call(submission)
@@ -54,6 +44,21 @@ module Branching
       end
       raise InvalidRoute, 'The request changed while the result was prepared'
     end
+
+    def validate_pdf!(attachment)
+      return if attachment && attachment.blob.content_type == 'application/pdf'
+
+      raise InvalidRoute, 'The selected result is unavailable'
+    end
+    private_class_method :validate_pdf!
+
+    def selected_attachment(submission, signer, combined:)
+      return Submissions::EnsureCombinedGenerated.call(signer) if combined
+
+      results = Submissions::EnsureResultGenerated.call(signer).to_a
+      results.first if results.one? && results.first.metadata['original_uuid'] == ResultPdf.output_uuid(submission)
+    end
+    private_class_method :selected_attachment
 
     def check_route!(submission, combined:)
       raise InvalidRoute, 'Branching is not configured' if submission.template_page_branching.nil?

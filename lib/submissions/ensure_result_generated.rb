@@ -64,23 +64,7 @@ module Submissions
         wait_for_complete_or_fail(submitter)
       else
         event_name = events.present? ? :retry : :start
-        if completion_work
-          Branching::CompletionClaim.with_lock(completion_work, processing_token) do
-            LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
-          end
-          attachment = Branching::PreparedAttachment.publish(
-            completion_work, processing_token, key:, no_touch: true
-          ) do |preparation_id|
-            GenerateResultAttachments.prepare_branch_result(submitter, preparation_id:)
-          end
-          documents = [attachment]
-        else
-          LockEvent.create!(key:, event_name:)
-
-          documents = GenerateResultAttachments.call(submitter)
-
-          LockEvent.create!(key:, event_name: :complete)
-        end
+        documents = publish_generated(submitter, key, event_name, completion_work, processing_token)
 
         submitter.documents.reset
 
@@ -97,24 +81,52 @@ module Submissions
 
       # Only the worker waiting on this same result may leave its event alone.
       # An owner can encounter these errors while generating a different PDF.
-      waiting_failure = waiting_for_generator && e.is_a?(GenerationFailed)
-      waiting_timeout = waiting_for_generator && e.is_a?(WaitForCompleteTimeout) &&
-                        !submitter.submission.template_page_branching.nil?
-      unless waiting_failure || waiting_timeout || e.is_a?(LostCompletionClaim) || e.is_a?(InvalidCompletionClaim)
-        if completion_work
-          begin
-            Branching::CompletionClaim.with_lock(completion_work, processing_token) { LockEvent.create!(key:, event_name: :fail) }
-          rescue LostCompletionClaim
-            # A stale worker must not mark a replacement worker's result failed.
-          end
-        else
-          LockEvent.create!(key:, event_name: :fail)
-        end
-      end
+      record_generation_failure(submitter, key, completion_work, processing_token, e, waiting_for_generator)
 
       raise
     end
     private_class_method :generate
+
+    def publish_generated(submitter, key, event_name, completion_work, processing_token)
+      if completion_work
+        Branching::CompletionClaim.with_lock(completion_work, processing_token) do
+          LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
+        end
+        attachment = Branching::PreparedAttachment.publish(
+          completion_work, processing_token, key:, no_touch: true
+        ) do |preparation_id|
+          GenerateResultAttachments.prepare_branch_result(submitter, preparation_id:)
+        end
+        documents = [attachment]
+      else
+        LockEvent.create!(key:, event_name:)
+
+        documents = GenerateResultAttachments.call(submitter)
+
+        LockEvent.create!(key:, event_name: :complete)
+      end
+      documents
+    end
+    private_class_method :publish_generated
+
+    def record_generation_failure(submitter, key, completion_work, processing_token, error, waiting_for_generator)
+      waiting_failure = waiting_for_generator && error.is_a?(GenerationFailed)
+      waiting_timeout = waiting_for_generator && error.is_a?(WaitForCompleteTimeout) &&
+                        !submitter.submission.template_page_branching.nil?
+      return if waiting_failure || waiting_timeout || error.is_a?(LostCompletionClaim) ||
+                error.is_a?(InvalidCompletionClaim)
+
+      if completion_work
+        begin
+          Branching::CompletionClaim.with_lock(completion_work, processing_token) { LockEvent.create!(key:, event_name: :fail) }
+        rescue LostCompletionClaim
+          # A stale worker must not mark a replacement worker's result failed.
+        end
+      else
+        LockEvent.create!(key:, event_name: :fail)
+      end
+    end
+    private_class_method :record_generation_failure
 
     def wait_for_complete_or_fail(submitter)
       total_wait_time = 0

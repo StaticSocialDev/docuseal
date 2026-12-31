@@ -144,9 +144,7 @@ class Submission < ApplicationRecord
     self.page_branching_source_template ||= source_template
     return if preserve_page_branching_snapshot || source_template.nil? || source_template.page_branching.nil?
 
-    if branching_enabled?
-      @branching_source_revision ||= Branching::ConvertCheckboxGroup.revision(source_template)
-    end
+    @branching_source_revision ||= Branching::ConvertCheckboxGroup.revision(source_template) if branching_enabled?
     return unless template_page_branching.nil?
 
     self.template_page_branching = source_template.page_branching.deep_dup
@@ -208,7 +206,7 @@ class Submission < ApplicationRecord
   def branching_test_mode?
     return false unless ENV['DOCUSEAL_BRANCHING_TEST_MODE'] == 'true'
 
-    Rails.env.development? || Rails.env.test? ||
+    Rails.env.local? ||
       (Rails.env.production? && ENV['DOCUSEAL_BRANCHING_ISOLATED_PRODUCTION_TEST'] == 'true')
   end
 

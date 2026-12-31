@@ -32,7 +32,7 @@ class SubmissionsDownloadController < ApplicationController
   def branch_index
     response.headers['Cache-Control'] = 'private, no-store'
     combined = params[:combined] == 'true'
-    Branching::StaffResult.call(@submission, combined:, authorize: ->(submission) {
+    Branching::StaffResult.call(@submission, combined:, authorize: lambda { |submission|
       authorize!(:read, submission)
     }) do |_attachment, filename|
       render json: [submission_branch_result_path(@submission, kind: combined ? 'combined' : 'document', filename:)]

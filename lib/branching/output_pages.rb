@@ -52,20 +52,22 @@ module Branching
         id = node.fetch('choices').fetch(answer)
       end
 
-      unless shown == state.fetch('pages') && output.size == shown.size
-        raise InvalidRoute, 'The output pages do not match the resolved route'
-      end
-      if replacements.any? && output.uniq.size != output.size
-        raise InvalidRoute, 'The matching output page is included more than once'
-      end
-
+      validate_output!(shown, output, state, replacements)
       { 'pages' => shown, 'output_pages' => output, 'pending_field' => state.fetch('pending_field') }
     end
 
-    def validate_overrides!(overrides, choices, documents)
-      unless overrides.is_a?(Hash) && overrides.keys.sort == choices.keys.sort && overrides.values.all? do |item|
-        item.is_a?(Array)
+    def validate_output!(shown, output, state, replacements)
+      unless shown == state.fetch('pages') && output.size == shown.size
+        raise InvalidRoute, 'The output pages do not match the resolved route'
       end
+      return unless replacements.any? && output.uniq.size != output.size
+
+      raise InvalidRoute, 'The matching output page is included more than once'
+    end
+    private_class_method :validate_output!
+
+    def validate_overrides!(overrides, choices, documents)
+      unless overrides.is_a?(Hash) && overrides.keys.sort == choices.keys.sort && overrides.values.all?(Array)
         raise InvalidRoute, 'Map the shared page for every choice'
       end
 

@@ -41,51 +41,15 @@ module Branching
         next unless field_id
 
         field = fields_by_id.fetch(field_id)
-        signers = signers_by_role.fetch(field['submitter_uuid'], [])
-        raise InvalidRoute, 'Assign a recipient to each branching question before sending' unless signers.one?
-
-        signer = signers.first
-        raise InvalidRoute, 'Signer answers must be a map' unless signer.values.is_a?(Hash)
-        unless field['options'].all? do |option|
-          option['value'].is_a?(String) && !option['value'].match?(/\A[[:space:]]*\z/)
-        end
-          raise InvalidRoute, 'Branching options need explicit labels'
-        end
-
+        signer = anchor_signer!(field, signers_by_role)
         editable = !signer.viewer? && field['readonly'] != true
         available_now = !submission.submitters_order_preserved? || Submitters.current_submitter_order?(signer)
-        values = signer.values.merge(fixed_defaults[signer])
-        unless values.key?(field_id) || (!route_must_lock && editable && available_now) || field['default_value'].blank?
-          # DocuSeal normally applies template defaults on completion. A
-          # fixed anchor must be resolved before anyone can complete, so
-          # capture its default as an answer at request validation time.
-          signer.association(:submission).target = submission
-          default = Submitters::SubmitValues.template_default_value_for_submitter(
-            field['default_value'], signer, field:, with_time: true
-          )
-          fixed_defaults[signer][field_id] = default if default.present?
-          values = signer.values.merge(fixed_defaults[signer])
-        end
+        values = anchor_values(submission, signer, field, field_id, fixed_defaults,
+                               can_change: !route_must_lock && editable && available_now)
         selected = OptionIdentity.from_label(field, values[field_id], fallback_word: 'Option')
 
-        # An accessible, editable prefill can be changed before signing, so
-        # validate every answer it could take. A value owned by a later or
-        # non-editable signer is fixed until the first signature locks it.
-        if selected && (route_must_lock || !editable || !available_now)
-          pending << answers.merge(field_id => selected)
-          next
-        end
-
-        unless editable
-          raise InvalidRoute,
-                'A branching question is view-only or read-only; assign an editable signer or prefill its answer'
-        end
-        unless available_now
-          raise InvalidRoute,
-                'A branching question belongs to a later signer; put its signer first or prefill its answer'
-        end
-
-        field['options'].each { |option| pending << answers.merge(field_id => option.fetch('uuid')) }
+        enqueue_answers!(pending, answers, field_id, field, selected,
+                         route_must_lock:, editable:, available_now:)
       end
       # Save only after every reachable route has passed. Callers perform the
       # readiness check inside the request's existing transaction.
@@ -94,5 +58,55 @@ module Branching
       end
       true
     end
+
+    # Accessible prefills can change before signing; fixed values cannot.
+    def enqueue_answers!(pending, answers, field_id, field, selected, route_must_lock:, editable:, available_now:)
+      if selected && (route_must_lock || !editable || !available_now)
+        pending << answers.merge(field_id => selected)
+        return
+      end
+
+      unless editable
+        raise InvalidRoute,
+              'A branching question is view-only or read-only; assign an editable signer or prefill its answer'
+      end
+      unless available_now
+        raise InvalidRoute,
+              'A branching question belongs to a later signer; put its signer first or prefill its answer'
+      end
+
+      field['options'].each { |option| pending << answers.merge(field_id => option.fetch('uuid')) }
+    end
+    private_class_method :enqueue_answers!
+
+    def anchor_signer!(field, signers_by_role)
+      signers = signers_by_role.fetch(field['submitter_uuid'], [])
+      raise InvalidRoute, 'Assign a recipient to each branching question before sending' unless signers.one?
+
+      signer = signers.first
+      raise InvalidRoute, 'Signer answers must be a map' unless signer.values.is_a?(Hash)
+      unless field['options'].all? do |option|
+        option['value'].is_a?(String) && !option['value'].match?(/\A[[:space:]]*\z/)
+      end
+        raise InvalidRoute, 'Branching options need explicit labels'
+      end
+
+      signer
+    end
+    private_class_method :anchor_signer!
+
+    def anchor_values(submission, signer, field, field_id, fixed_defaults, can_change:)
+      values = signer.values.merge(fixed_defaults[signer])
+      return values if values.key?(field_id) || can_change || field['default_value'].blank?
+
+      # A fixed anchor's default must be resolved before the first signature.
+      signer.association(:submission).target = submission
+      default = Submitters::SubmitValues.template_default_value_for_submitter(
+        field['default_value'], signer, field:, with_time: true
+      )
+      fixed_defaults[signer][field_id] = default if default.present?
+      signer.values.merge(fixed_defaults[signer])
+    end
+    private_class_method :anchor_values
   end
 end

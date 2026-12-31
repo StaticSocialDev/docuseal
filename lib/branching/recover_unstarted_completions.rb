@@ -50,7 +50,7 @@ module Branching
                                  side_effects_started_at: nil, finished_at: nil)
                           .where.not(submitters: { completed_at: nil })
                           .where.not(submissions: { template_page_branching: nil })
-                          .where('branch_completion_works.created_at <= ?', now - RETRY_AFTER)
+                          .where(branch_completion_works: { created_at: ..(now - RETRY_AFTER) })
                           .where('branch_completion_works.recovery_enqueued_at IS NULL OR ' \
                                  'branch_completion_works.recovery_enqueued_at <= ?', now - RETRY_AFTER)
     end

@@ -48,7 +48,16 @@ module Branching
       docs = SourceDocuments.call(submission)
       account = submission.account.reload
       config = account.account_configs.where(key: CONFIG_KEYS).pluck(:key, :value).to_h
-      inputs = {
+      inputs = preview_inputs(submission, pages, output_pages, docs, account, config, signers)
+      source_ids = OutputPdf.source_ids(pages, output_pages)
+      raise InvalidRoute, 'A selected source document is unavailable' unless (source_ids - docs.map(&:uuid)).empty?
+
+      { submission:, pages:, output_pages:, signers:, config:, inputs:, source_ids: }
+    end
+    private_class_method :capture
+
+    def preview_inputs(submission, pages, output_pages, docs, account, config, signers)
+      {
         pages:, output_pages:, route: submission.template_page_branching.deep_dup,
         fields: submission.template_fields.deep_dup,
         schema: submission.template_schema.deep_dup, locked_route: submission.branching_locked_route&.deep_dup,
@@ -60,12 +69,8 @@ module Branching
            signer.attachments.map { |attachment| [attachment.id, attachment.uuid, attachment.blob_id] }]
         end
       }
-      source_ids = OutputPdf.source_ids(pages, output_pages)
-      raise InvalidRoute, 'A selected source document is unavailable' unless (source_ids - docs.map(&:uuid)).empty?
-
-      { submission:, pages:, output_pages:, signers:, config:, inputs:, source_ids: }
     end
-    private_class_method :capture
+    private_class_method :preview_inputs
 
     def render_preview(snapshot)
       submission = snapshot[:submission]
@@ -74,24 +79,7 @@ module Branching
       flatten = config[AccountConfig::FLATTEN_RESULT_PDF_KEY] != false
       latest = snapshot[:signers].select(&:completed_at?).max_by { |signer| [signer.completed_at, signer.id] }
 
-      pdf = if latest
-              documents = Submissions::EnsureResultGenerated.call(latest).to_a
-              unless documents.one? && documents.first.metadata['original_uuid'] == ResultPdf.output_uuid(submission)
-                raise InvalidRoute, 'The selected signed result is unavailable'
-              end
-
-              HexaPDF::Document.new(io: StringIO.new(documents.first.download))
-            else
-              ids = snapshot[:source_ids]
-              documents = Submissions::GenerateResultAttachments.build_pdfs_index(
-                submission, flatten:, incremental: config[AccountConfig::ROTATE_INCREMENTAL_PDF_KEY] == true,
-                            source_only: true, allowed_document_uuids: ids
-              )
-              raise InvalidRoute, 'A source document is unavailable' unless documents.size == ids.size
-
-              OutputPdf.prepare(documents:, pages: snapshot[:pages], output_pages: snapshot[:output_pages],
-                                preserve_forms: !flatten).first
-            end
+      pdf = build_preview_pdf(snapshot, latest, flatten)
       raise InvalidRoute, 'The selected preview page count changed' unless pdf.pages.size == snapshot[:pages].size
 
       pdf.config['font.on_missing_glyph'] = Submissions::GenerateResultAttachments.method(:on_missing_glyph).to_proc
@@ -121,5 +109,29 @@ module Branching
       output.string
     end
     private_class_method :render_preview
+
+    def build_preview_pdf(snapshot, latest, flatten)
+      submission = snapshot[:submission]
+      config = snapshot[:config]
+      if latest
+        documents = Submissions::EnsureResultGenerated.call(latest).to_a
+        unless documents.one? && documents.first.metadata['original_uuid'] == ResultPdf.output_uuid(submission)
+          raise InvalidRoute, 'The selected signed result is unavailable'
+        end
+
+        HexaPDF::Document.new(io: StringIO.new(documents.first.download))
+      else
+        ids = snapshot[:source_ids]
+        documents = Submissions::GenerateResultAttachments.build_pdfs_index(
+          submission, flatten:, incremental: config[AccountConfig::ROTATE_INCREMENTAL_PDF_KEY] == true,
+                      source_only: true, allowed_document_uuids: ids
+        )
+        raise InvalidRoute, 'A source document is unavailable' unless documents.size == ids.size
+
+        OutputPdf.prepare(documents:, pages: snapshot[:pages], output_pages: snapshot[:output_pages],
+                          preserve_forms: !flatten).first
+      end
+    end
+    private_class_method :build_preview_pdf
   end
 end

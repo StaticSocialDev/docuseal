@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'set'
 require_relative 'invalid_route'
 
 module Branching
@@ -26,11 +25,8 @@ module Branching
           raise InvalidRoute, 'Invalid document condition' unless condition.is_a?(Hash)
 
           value = condition_value(condition, fields_by_id, selected)
-          if condition['operation'] == 'or' && !terms.empty?
-            terms << either(terms.pop, value)
-          else
-            terms << value
-          end
+          value = either(terms.pop, value) if condition['operation'] == 'or' && !terms.empty?
+          terms << value
         end
         next unless terms.include?(false)
 
@@ -43,7 +39,7 @@ module Branching
     def condition_value(condition, fields_by_id, selected)
       field = fields_by_id[condition['field_uuid']]
       areas = field&.dig('areas')
-      return nil unless areas.is_a?(Array) && areas.any? && areas.all? { |area| area.is_a?(Hash) }
+      return nil unless areas.is_a?(Array) && areas.any? && areas.all?(Hash)
       return nil if areas.any? { |area| selected.include?([area['attachment_uuid'], area['page']]) }
 
       Submitters::SubmitValues.check_field_condition(condition, {}, fields_by_id)

@@ -91,11 +91,12 @@ module Branching
       VisiblePages.assert_documents_match!(submission, state, visible)
       fields = submission.template_fields.index_by { |field| field['uuid'] }
       submission.submitters.filter_map do |signer|
-        next if allowed_signers && !allowed_signers.include?(signer.id)
+        next if allowed_signers&.exclude?(signer.id)
 
         values = signer.values.filter_map do |field_id, value|
           value if visible.key?(field_id) && fields.dig(field_id, 'submitter_uuid') == signer.uuid
-        end.flatten.filter_map do |value|
+        end.flatten
+        values = values.filter_map do |value|
           if !value.is_a?(String) || value.length > SearchEntries::MAX_VALUE_LENGTH || SearchEntries::UUID_REGEXP.match?(value)
             next
           end

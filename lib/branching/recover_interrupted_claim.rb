@@ -63,8 +63,8 @@ module Branching
       else
         keys = ["result_attachments:#{signer.id}"]
         if work.is_last?
-          keys.concat(["audit_trail:#{signer.submission_id}", "combined_document:#{signer.id}",
-                       "merged_document:#{signer.id}"])
+          keys.push("audit_trail:#{signer.submission_id}", "combined_document:#{signer.id}",
+                    "merged_document:#{signer.id}")
         end
         keys
       end

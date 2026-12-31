@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'set'
 require 'stringio'
 require_relative 'invalid_route'
 
@@ -11,6 +10,7 @@ module Branching
     MARKUP_ANNOTATIONS = %i[Text FreeText Line Square Circle Polygon PolyLine Highlight Underline
                             Squiggly StrikeOut Stamp Ink Caret Popup].freeze
     LINK_KEYS = %i[Type Subtype Rect Border C F H A Dest P BS QuadPoints NM M Contents StructParent AP AS].freeze
+    INHERITED_FIELD_ATTRIBUTES = %i[DA Q].freeze
 
     module_function
 
@@ -62,24 +62,25 @@ module Branching
       all_pages = {}
       source_pages.each_with_index do |(document, index), output_index|
         annotations = document.pages[index][:Annots]
-        if annotations
-          supported = annotations.respond_to?(:each_with_index) &&
-                      annotations.each_with_index.all? do |annotation, annotation_index|
-            if supported_annotation?(annotation, preserve_forms:, document:,
-                                                 selected_pages: selected_pages.fetch(document))
-              true
-            else
-              all_pages[document] ||= document.pages.map { |item| [item.oid, item.gen] }.to_set
-              if omitted_page_link?(annotation, document, selected_pages.fetch(document), all_pages.fetch(document))
-                inactive_links[output_index] << annotation_index
-                true
-              else
-                false
-              end
-            end
-          end
-          raise InvalidRoute, 'A selected PDF page contains unsupported annotations' unless supported
-        end
+        next unless annotations
+
+        supported = annotations.respond_to?(:each_with_index) &&
+                    annotations.each_with_index.all? do |annotation, annotation_index|
+                      if supported_annotation?(annotation, preserve_forms:, document:,
+                                                           selected_pages: selected_pages.fetch(document))
+                        true
+                      else
+                        all_pages[document] ||= document.pages.to_set { |item| [item.oid, item.gen] }
+                        if omitted_page_link?(annotation, document, selected_pages.fetch(document),
+                                              all_pages.fetch(document))
+                          inactive_links[output_index] << annotation_index
+                          true
+                        else
+                          false
+                        end
+                      end
+                    end
+        raise InvalidRoute, 'A selected PDF page contains unsupported annotations' unless supported
       end
       inactive_links
     end
@@ -93,7 +94,11 @@ module Branching
           next if inactive_links[output_index].include?(annotation_index)
 
           action = annotation[:A]
-          key = annotation[:Dest] ? :Dest : (action && action[:S] == :GoTo ? :D : nil)
+          key = if annotation[:Dest]
+                  :Dest
+                elsif action && action[:S] == :GoTo
+                  :D
+                end
           container = key == :D ? action : annotation
           destination = key && container[key]
           next unless destination.is_a?(String) || destination.is_a?(Symbol)
@@ -159,7 +164,7 @@ module Branching
       result.write(output, validate: false)
       output.rewind
       result = HexaPDF::Document.new(io: output)
-      visible_ids = result.pages.map { |page| [page.oid, page.gen] }.to_set
+      visible_ids = result.pages.to_set { |page| [page.oid, page.gen] }
       result.each(only_current: true) do |object|
         next unless object.respond_to?(:type) && object.type == :Page
         next if visible_ids.include?([object.oid, object.gen])
@@ -187,6 +192,11 @@ module Branching
       return internal_destination?(destination, document, selected_pages) if destination
       return false unless action.respond_to?(:[]) && action.respond_to?(:value) && action.value.is_a?(Hash)
 
+      supported_link_action?(action, document, selected_pages)
+    end
+    private_class_method :supported_annotation?
+
+    def supported_link_action?(action, document, selected_pages)
       case action[:S]
       when :URI
         (action.value.keys - %i[Type S URI IsMap]).empty? && action[:URI].is_a?(String) && !action[:URI].empty?
@@ -196,7 +206,7 @@ module Branching
         false
       end
     end
-    private_class_method :supported_annotation?
+    private_class_method :supported_link_action?
 
     def omitted_page_link?(annotation, document, selected_pages, all_pages)
       return false unless annotation.respond_to?(:[]) && annotation.respond_to?(:value) &&
@@ -251,9 +261,18 @@ module Branching
     # imported fields and retain their original names. Calculated fields can
     # contain rewritten name references; leave those in the library's safe
     # namespace until their scripts can be preserved without alteration.
+    def calculation_order_empty?(form)
+      order = form[:CO]
+      return true unless order
+
+      order.empty?
+    end
+    private_class_method :calculation_order_empty?
+
     def restore_single_source_field_names!(document)
       form = document.acro_form
-      return unless form && form.root_fields.size == 1 && (!form[:CO] || form[:CO].empty?)
+      return unless form && form.root_fields.size == 1
+      return unless calculation_order_empty?(form)
 
       namespace = form.root_fields.first
       return unless namespace[:T] == 'merged_1' && namespace[:Kids]
@@ -262,7 +281,7 @@ module Branching
       return if children.empty?
 
       children.each do |field|
-        %i[DA Q].each { |key| field[key] = namespace[key] if !field.key?(key) && namespace.key?(key) }
+        INHERITED_FIELD_ATTRIBUTES.each { |key| field[key] = namespace[key] if !field.key?(key) && namespace.key?(key) }
         field.delete(:Parent)
       end
       form[:Fields] = children

@@ -13,56 +13,64 @@ module Branching
 
     module_function
 
-    def with_submitter(submitter_id, edited_field_ids: [], after_validation: nil, allow_field_config_changes: false)
+    def with_submitter(submitter_id, edited_field_ids: [], after_validation: nil, allow_field_config_changes: false,
+                       &)
       submission_id = Submitter.where(id: submitter_id).pick(:submission_id)
       raise InvalidRoute, 'Signer is unavailable' unless submission_id
 
       Submission.transaction do
-        submission = Submission.lock.find(submission_id)
-        submitter = submission.submitters.lock.find(submitter_id)
-        raise InvalidRoute, 'Branching is not configured' if submission.template_page_branching.nil?
-        raise InvalidRoute, 'Signer has already completed' if submitter.completed_at?
-        raise InvalidRoute, 'Submission has already completed' if submission.completed_at?
-
-        locked = submission.branching_locked_route&.deep_dup
-        if locked
-          assert_matches_lock!(state_for(submission), locked)
-        elsif submission.submitters.where.not(completed_at: nil).exists?
-          raise InvalidRoute, 'A completed signer has no locked route'
-        end
-
-        frozen_data = [submission.template_page_branching, submission.template_schema,
-                       submission.template_fields].deep_dup
-        result = yield(submitter, submission)
-        raise InvalidRoute, 'Save all changes before checking the route' if submitter.changed? || submission.changed?
-
-        submitter.reload
-        submission.reload
-        current_data = [submission.template_page_branching, submission.template_schema, submission.template_fields]
-        fields_unchanged = if allow_field_config_changes
-                             field_structure(frozen_data[2]) == field_structure(current_data[2])
-                           else
-                             frozen_data[2] == current_data[2]
-                           end
-        unless frozen_data.first(2) == current_data.first(2) && fields_unchanged &&
-               locked == submission.branching_locked_route
-          raise InvalidRoute, 'The request definition changed during signing'
-        end
-
-        state = state_for(submission)
-        validate_edited_fields!(submission, submitter, state, edited_field_ids)
-        if locked
-          assert_matches_lock!(state, locked)
-        elsif submitter.completed_at?
-          raise InvalidRoute, 'Choose the complete document route before signing' if state['pending_field']
-
-          submission.update!(branching_locked_route: lock_data(state))
-        end
-
-        after_validation&.call(submitter, submission, state)
-        result
+        update_locked_submission!(submission_id, submitter_id, edited_field_ids:, after_validation:,
+                                                               allow_field_config_changes:, &)
       end
     end
+
+    def update_locked_submission!(submission_id, submitter_id, edited_field_ids:, after_validation:,
+                                  allow_field_config_changes:)
+      submission = Submission.lock.find(submission_id)
+      submitter = submission.submitters.lock.find(submitter_id)
+      raise InvalidRoute, 'Branching is not configured' if submission.template_page_branching.nil?
+      raise InvalidRoute, 'Signer has already completed' if submitter.completed_at?
+      raise InvalidRoute, 'Submission has already completed' if submission.completed_at?
+
+      locked = submission.branching_locked_route&.deep_dup
+      if locked
+        assert_matches_lock!(state_for(submission), locked)
+      elsif submission.submitters.where.not(completed_at: nil).exists?
+        raise InvalidRoute, 'A completed signer has no locked route'
+      end
+
+      frozen_data = [submission.template_page_branching, submission.template_schema,
+                     submission.template_fields].deep_dup
+      result = yield(submitter, submission)
+      raise InvalidRoute, 'Save all changes before checking the route' if submitter.changed? || submission.changed?
+
+      submitter.reload
+      submission.reload
+      current_data = [submission.template_page_branching, submission.template_schema, submission.template_fields]
+      fields_unchanged = if allow_field_config_changes
+                           field_structure(frozen_data[2]) == field_structure(current_data[2])
+                         else
+                           frozen_data[2] == current_data[2]
+                         end
+      unless frozen_data.first(2) == current_data.first(2) && fields_unchanged &&
+             locked == submission.branching_locked_route
+        raise InvalidRoute, 'The request definition changed during signing'
+      end
+
+      state = state_for(submission)
+      validate_edited_fields!(submission, submitter, state, edited_field_ids)
+      if locked
+        assert_matches_lock!(state, locked)
+      elsif submitter.completed_at?
+        raise InvalidRoute, 'Choose the complete document route before signing' if state['pending_field']
+
+        submission.update!(branching_locked_route: lock_data(state))
+      end
+
+      after_validation&.call(submitter, submission, state)
+      result
+    end
+    private_class_method :update_locked_submission!
 
     def state_for(submission, override_submitter: nil, override_values: nil, documents: nil)
       fields = submission.template_fields
@@ -82,28 +90,8 @@ module Branching
         field = fields_by_id[node['field_uuid']]
         field && field['submitter_uuid']
       end.uniq
-      signers = submission.submitters.to_a
-      if override_submitter
-        raise InvalidRoute, 'Signer does not belong to the request' unless signers.any? { |item|
-          item.id == override_submitter.id
-        }
-
-        signers.map! { |item| item.id == override_submitter.id ? override_submitter : item }
-      end
-      signers = signers.group_by(&:uuid)
-      values_by_role = owners.each_with_object({}) do |role, values|
-        matches = signers.fetch(role, [])
-        raise InvalidRoute, 'Multiple signers share an anchor role' if matches.size > 1
-
-        if matches.one?
-          signer = matches.first
-          values[role] = if !override_values.nil? && signer.id == override_submitter.id
-                           override_values
-                         else
-                           signer.values
-                         end
-        end
-      end
+      signers = signers_by_role!(submission, override_submitter)
+      values_by_role = signer_values_by_role!(owners, signers, override_submitter, override_values)
 
       documents ||= submission.schema_documents.preload(:blob).to_a
       counts = documents.to_h do |document|
@@ -115,6 +103,35 @@ module Branching
                            allow_output_overrides: MatchedOutputs.enabled?(submission))
     end
 
+    def signers_by_role!(submission, override_submitter)
+      signers = submission.submitters.to_a
+      if override_submitter
+        unless signers.any? { |item| item.id == override_submitter.id }
+          raise InvalidRoute, 'Signer does not belong to the request'
+        end
+
+        signers.map! { |item| item.id == override_submitter.id ? override_submitter : item }
+      end
+      signers.group_by(&:uuid)
+    end
+    private_class_method :signers_by_role!
+
+    def signer_values_by_role!(owners, signers, override_submitter, override_values)
+      owners.each_with_object({}) do |role, values|
+        matches = signers.fetch(role, [])
+        raise InvalidRoute, 'Multiple signers share an anchor role' if matches.size > 1
+        next unless matches.one?
+
+        signer = matches.first
+        values[role] = if !override_values.nil? && signer.id == override_submitter.id
+                         override_values
+                       else
+                         signer.values
+                       end
+      end
+    end
+    private_class_method :signer_values_by_role!
+
     # Call while holding the submission row lock for a consistent read.
     def read_state(submission, documents: nil, preloaded_signers: false)
       if preloaded_signers && !submission.association(:submitters).loaded?
@@ -125,12 +142,18 @@ module Branching
       locked = submission.branching_locked_route
       if locked
         assert_matches_lock!(state, locked)
-      elsif (preloaded_signers ? submission.submitters.any?(&:completed_at?) :
-                                 submission.submitters.where.not(completed_at: nil).exists?)
+      elsif completed_signer?(submission, preloaded_signers:)
         raise InvalidRoute, 'A completed signer has no locked route'
       end
       state
     end
+
+    def completed_signer?(submission, preloaded_signers:)
+      return submission.submitters.any?(&:completed_at?) if preloaded_signers
+
+      submission.submitters.where.not(completed_at: nil).exists?
+    end
+    private_class_method :completed_signer?
 
     def lock_data(state)
       data = { 'pages' => state.fetch('pages'), 'choice_ids' => state.fetch('choice_ids') }
@@ -139,9 +162,9 @@ module Branching
     end
 
     def assert_matches_lock!(state, locked)
-      if state['pending_field'] || lock_data(state) != locked
-        raise InvalidRoute, 'The document route has already been locked'
-      end
+      return unless state['pending_field'] || lock_data(state) != locked
+
+      raise InvalidRoute, 'The document route has already been locked'
     end
 
     def validate_edited_fields!(submission, submitter, state, edited_field_ids)

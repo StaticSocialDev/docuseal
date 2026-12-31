@@ -42,9 +42,12 @@ module Submissions
         Branching::CompletionClaim.with_temporary(
           claim, key:, timeout: CHECK_COMPLETE_TIMEOUT, interval: CHECK_EVENT_INTERVAL,
                  on_complete: -> { find_attachment(submitter, with_audit:) },
-                 on_wait: -> {
-                   with_audit ? wait_for_complete_or_fail(submitter) :
-                                wait_for_complete_or_fail(submitter, with_audit: false)
+                 on_wait: lambda {
+                   if with_audit
+                     wait_for_complete_or_fail(submitter)
+                   else
+                     wait_for_complete_or_fail(submitter, with_audit: false)
+                   end
                  },
                  finished_error: GenerationFailed, timeout_error: WaitForCompleteTimeout,
                  on_finished: lambda {
@@ -61,11 +64,7 @@ module Submissions
     private_class_method :generate_with_temporary_claim
 
     def generate(submitter, with_audit:, claim:, processing_token:)
-      if claim && (submitter.submission.template_page_branching.nil? || claim.submitter_id != submitter.id ||
-                   processing_token.blank? ||
-                   (claim.is_a?(BranchArtifactClaim) && claim.kind != artifact_name(with_audit)))
-        raise InvalidCompletionClaim, 'Completion claim does not match the branched signer'
-      end
+      validate_claim!(submitter, claim, processing_token, with_audit:)
 
       total_wait_time ||= 0
       key = [artifact_name(with_audit), submitter.id].join(':')
@@ -82,27 +81,7 @@ module Submissions
         with_audit ? wait_for_complete_or_fail(submitter) : wait_for_complete_or_fail(submitter, with_audit: false)
       else
         event_name = events.present? ? :retry : :start
-        if claim
-          Branching::CompletionClaim.with_lock(claim, processing_token) do
-            LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
-          end
-          result = Branching::PreparedAttachment.publish(claim, processing_token, key:) do |preparation_id|
-            Submissions::GenerateCombinedAttachment.call(submitter, with_audit:, defer_attachment: true,
-                                                                    preparation_id:)
-          end
-        else
-          LockEvent.create!(key:, event_name:)
-
-          result = if with_audit
-                     Submissions::GenerateCombinedAttachment.call(submitter)
-                   else
-                     Submissions::GenerateCombinedAttachment.call(submitter, with_audit: false)
-                   end
-
-          LockEvent.create!(key:, event_name: :complete)
-        end
-
-        result
+        publish_combined(submitter, key, event_name, with_audit:, claim:, processing_token:)
       end
     rescue ActiveRecord::RecordNotUnique
       sleep WAIT_FOR_RETRY
@@ -113,24 +92,64 @@ module Submissions
       Rollbar.error(e) if defined?(Rollbar)
       Rails.logger.error(e)
 
-      waiting_failure = waiting_for_generator && e.is_a?(GenerationFailed)
-      waiting_timeout = waiting_for_generator && e.is_a?(WaitForCompleteTimeout) &&
-                        !submitter.submission.template_page_branching.nil?
-      unless waiting_failure || waiting_timeout || e.is_a?(LostCompletionClaim) || e.is_a?(InvalidCompletionClaim)
-        if claim
-          begin
-            Branching::CompletionClaim.with_lock(claim, processing_token) { LockEvent.create!(key:, event_name: :fail) }
-          rescue LostCompletionClaim
-            # A stale worker must not mark a replacement worker's file failed.
-          end
-        else
-          LockEvent.create!(key:, event_name: :fail)
-        end
-      end
+      record_generation_failure(submitter, key, claim, processing_token, e, waiting_for_generator)
 
       raise
     end
     private_class_method :generate
+
+    def validate_claim!(submitter, claim, processing_token, with_audit:)
+      return unless claim
+      return unless submitter.submission.template_page_branching.nil? || claim.submitter_id != submitter.id ||
+                    processing_token.blank? ||
+                    (claim.is_a?(BranchArtifactClaim) && claim.kind != artifact_name(with_audit))
+
+      raise InvalidCompletionClaim, 'Completion claim does not match the branched signer'
+    end
+    private_class_method :validate_claim!
+
+    def publish_combined(submitter, key, event_name, with_audit:, claim:, processing_token:)
+      if claim
+        Branching::CompletionClaim.with_lock(claim, processing_token) do
+          LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
+        end
+        result = Branching::PreparedAttachment.publish(claim, processing_token, key:) do |preparation_id|
+          Submissions::GenerateCombinedAttachment.call(submitter, with_audit:, defer_attachment: true,
+                                                                  preparation_id:)
+        end
+      else
+        LockEvent.create!(key:, event_name:)
+
+        result = if with_audit
+                   Submissions::GenerateCombinedAttachment.call(submitter)
+                 else
+                   Submissions::GenerateCombinedAttachment.call(submitter, with_audit: false)
+                 end
+
+        LockEvent.create!(key:, event_name: :complete)
+      end
+      result
+    end
+    private_class_method :publish_combined
+
+    def record_generation_failure(submitter, key, claim, processing_token, error, waiting_for_generator)
+      waiting_failure = waiting_for_generator && error.is_a?(GenerationFailed)
+      waiting_timeout = waiting_for_generator && error.is_a?(WaitForCompleteTimeout) &&
+                        !submitter.submission.template_page_branching.nil?
+      return if waiting_failure || waiting_timeout || error.is_a?(LostCompletionClaim) ||
+                error.is_a?(InvalidCompletionClaim)
+
+      if claim
+        begin
+          Branching::CompletionClaim.with_lock(claim, processing_token) { LockEvent.create!(key:, event_name: :fail) }
+        rescue LostCompletionClaim
+          # A stale worker must not mark a replacement worker's file failed.
+        end
+      else
+        LockEvent.create!(key:, event_name: :fail)
+      end
+    end
+    private_class_method :record_generation_failure
 
     def wait_for_complete_or_fail(submitter, with_audit: true)
       total_wait_time = 0
@@ -144,8 +163,10 @@ module Submissions
             LockEvent.where(key: [artifact_name(with_audit), submitter.id].join(':')).order(:id).last
           end
 
-        raise GenerationFailed,
-              'Combined document generation failed in another worker' if last_event.event_name == 'fail'
+        if last_event.event_name == 'fail'
+          raise GenerationFailed,
+                'Combined document generation failed in another worker'
+        end
         if last_event.event_name == 'complete'
           break ApplicationRecord.uncached do
             find_attachment(submitter, with_audit:)

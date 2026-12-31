@@ -54,6 +54,12 @@ class SubmitFormController < ApplicationController
 
     return if submission.template_page_branching.nil?
 
+    render_branched_form(submission)
+  rescue Branching::InvalidRoute
+    head :not_found
+  end
+
+  def render_branched_form(submission)
     submission.with_lock do
       @submitter.reload
       @submitter.association(:submission).target = submission
@@ -83,9 +89,8 @@ class SubmitFormController < ApplicationController
       @branch_anchor_ids = anchor_ids & @branch_fields.pluck('uuid')
       render :show
     end
-  rescue Branching::InvalidRoute
-    head :not_found
   end
+  private :render_branched_form
 
   def update
     unless Submitters::AuthorizedForForm.call(@submitter, current_user, request, with_order: with_order(@submitter))

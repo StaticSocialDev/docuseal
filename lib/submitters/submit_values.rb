@@ -65,7 +65,6 @@ module Submitters
       completion_work_id = nil
       cleaned_signer_ids = []
       edited_values = normalized_values(params)
-      edited_field_ids = edited_values.keys
       finalize = lambda do |locked_submitter, submission, state|
         next unless locked_submitter.completed_at?
 
@@ -79,7 +78,7 @@ module Submitters
         completion_work_id = BranchCompletionWork.create!(submitter: locked_submitter, is_last:).id
       end
       current = Branching::RouteLock.with_submitter(
-        submitter.id, edited_field_ids:, after_validation: finalize
+        submitter.id, edited_field_ids: edited_values.keys, after_validation: finalize
       ) do |locked_submitter, submission|
         locked_submitter.association(:submission).target = submission
         authorize_branched_update!(locked_submitter, request)
@@ -100,6 +99,11 @@ module Submitters
         locked_submitter
       end
 
+      run_branched_follow_ups!(current, started:, is_last:, completion_work_id:, cleaned_signer_ids:)
+      current
+    end
+
+    def run_branched_follow_ups!(current, started:, is_last:, completion_work_id:, cleaned_signer_ids:)
       post_commit_error = nil
       attempt_follow_up = lambda do |&action|
         action.call
@@ -122,22 +126,24 @@ module Submitters
                                                                'branch_completion_work_id' => completion_work_id)
           raise 'Completion job was not queued' if job_id.blank?
         rescue StandardError => e
-          Rails.logger.error(
-            "Branch completion work #{completion_work_id} enqueue failed: #{e.class}"
-          ) if post_commit_error
+          if post_commit_error
+            Rails.logger.error(
+              "Branch completion work #{completion_work_id} enqueue failed: #{e.class}"
+            )
+          end
           post_commit_error ||= e
         end
       end
 
-      if post_commit_error
-        Rails.logger.error(
-          "Branch completion work #{completion_work_id} post-commit action failed: #{post_commit_error.class}"
-        )
-        raise CompletionPending, 'Your signature was saved, but processing may be delayed. Please contact the sender.',
-              cause: post_commit_error
-      end
-      current
+      return unless post_commit_error
+
+      Rails.logger.error(
+        "Branch completion work #{completion_work_id} post-commit action failed: #{post_commit_error.class}"
+      )
+      raise CompletionPending, 'Your signature was saved, but processing may be delayed. Please contact the sender.',
+            cause: post_commit_error
     end
+    private_class_method :run_branched_follow_ups!
 
     # The controller's earlier checks may have used a stale signer. Recheck
     # while holding the submission lock before recording any values or events.
@@ -188,9 +194,7 @@ module Submitters
       submitter.timezone = request.params[:timezone] if ActiveSupport::TimeZone[request.params[:timezone].to_s]
 
       prior_branch_values = submitter.values.deep_dup unless submitter.submission.template_page_branching.nil?
-      branch_state = if prior_branch_values
-                       branch_state_for_completion(submitter)
-                     end
+      branch_state = (branch_state_for_completion(submitter) if prior_branch_values)
       if branch_state && branch_state['pending_field']
         raise Branching::InvalidRoute, 'Choose the complete document route before signing'
       end
@@ -218,22 +222,17 @@ module Submitters
 
       submitter.values = replace_current_date_placeholders(submitter)
 
-      if !submitter.submission.template_page_branching.nil?
-        selected_values = Branching::VisibleValues.call(submitter.submission, branch_state,
-                                                        override_submitter: submitter)
-        Branching::VisiblePages.assert_documents_match!(submitter.submission, branch_state, selected_values)
-        state = Branching::RouteLock.state_for(submitter.submission, override_submitter: submitter)
-        raise Branching::InvalidRoute, 'Choose the complete document route before signing' if state['pending_field']
+      state = finalize_branch_values!(submitter, branch_state, prior_branch_values, required_field_uuids_acc) unless
+        submitter.submission.template_page_branching.nil?
 
-        required_field_uuids_acc.delete_if do |uuid|
-          field = submitter.submission.fields_uuid_index[uuid]
-          field && field['areas'].present? && !state['areas_by_field'].key?(uuid)
-        end
-        restore_inactive_branch_values!(submitter, state, prior_branch_values)
-        selected_values = Branching::VisibleValues.call(submitter.submission, state, override_submitter: submitter)
-        Branching::VisiblePages.assert_documents_match!(submitter.submission, state, selected_values)
-      end
+      validate_required_fields!(submitter, required_field_uuids_acc, validate_required:)
 
+      validate_branched_signature_values!(submitter, state) if state
+
+      submitter
+    end
+
+    def validate_required_fields!(submitter, required_field_uuids_acc, validate_required:)
       required_field_uuids_acc.each do |uuid|
         next if submitter.values[uuid].present?
 
@@ -243,11 +242,26 @@ module Submitters
 
         Rollbar.warning("Required field #{submitter.id}: #{uuid}") if defined?(Rollbar)
       end
-
-      validate_branched_signature_values!(submitter, state) if state
-
-      submitter
     end
+    private_class_method :validate_required_fields!
+
+    def finalize_branch_values!(submitter, branch_state, prior_branch_values, required_field_uuids_acc)
+      selected_values = Branching::VisibleValues.call(submitter.submission, branch_state,
+                                                      override_submitter: submitter)
+      Branching::VisiblePages.assert_documents_match!(submitter.submission, branch_state, selected_values)
+      state = Branching::RouteLock.state_for(submitter.submission, override_submitter: submitter)
+      raise Branching::InvalidRoute, 'Choose the complete document route before signing' if state['pending_field']
+
+      required_field_uuids_acc.delete_if do |uuid|
+        field = submitter.submission.fields_uuid_index[uuid]
+        field && field['areas'].present? && !state['areas_by_field'].key?(uuid)
+      end
+      restore_inactive_branch_values!(submitter, state, prior_branch_values)
+      selected_values = Branching::VisibleValues.call(submitter.submission, state, override_submitter: submitter)
+      Branching::VisiblePages.assert_documents_match!(submitter.submission, state, selected_values)
+      state
+    end
+    private_class_method :finalize_branch_values!
 
     # Resolve defaulted choice anchors before applying page-specific defaults,
     # so an excluded verification or stamp field cannot affect this route.

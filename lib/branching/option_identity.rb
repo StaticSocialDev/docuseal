@@ -20,6 +20,14 @@ module Branching
       options = field['options']
       raise InvalidRoute, 'Anchor has no options' unless options.is_a?(Array) && !options.empty?
 
+      labels = option_labels(options, fallback_word)
+      return nil if value.nil? || (value.is_a?(String) && value.match?(/\A[[:space:]]*\z/))
+      raise InvalidRoute, 'Invalid choice answer' unless value.is_a?(String) && labels.key?(value)
+
+      labels.fetch(value)
+    end
+
+    def option_labels(options, fallback_word)
       labels = {}
       ids = Set.new
       options.each_with_index do |option, index|
@@ -35,10 +43,8 @@ module Branching
         labels[label] = id
       end
 
-      return nil if value.nil? || (value.is_a?(String) && value.match?(/\A[[:space:]]*\z/))
-      raise InvalidRoute, 'Invalid choice answer' unless value.is_a?(String) && labels.key?(value)
-
-      labels.fetch(value)
+      labels
     end
+    private_class_method :option_labels
   end
 end

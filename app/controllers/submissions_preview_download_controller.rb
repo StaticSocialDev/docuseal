@@ -47,7 +47,7 @@ class SubmissionsPreviewDownloadController < ApplicationController
     response.headers['Cache-Control'] = 'private, no-store'
     combined = params[:combined] == 'true'
     Branching::StaffResult.call(@submission, combined:,
-                                             authorize: ->(submission) {
+                                             authorize: lambda { |submission|
                                                authorize_branch_shared_download!(submission)
                                              }) do |_attachment, filename|
       grant = @submission.signed_id(expires_in: 5.minutes, purpose: :branch_shared_file)

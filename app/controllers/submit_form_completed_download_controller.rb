@@ -60,7 +60,7 @@ class SubmitFormCompletedDownloadController < ApplicationController
     slug = @submitter.slug
     token = params[:sig].presence || '-'
     Branching::StaffResult.call(@submitter.submission, combined:,
-                                                       authorize: ->(submission) {
+                                                       authorize: lambda { |submission|
                                                          authorize_branch_completed_result!(submission, slug:, token:)
                                                        }) do |_attachment, filename|
       grant = @submitter.signed_id(expires_in: FILES_TTL, purpose: :branch_completed_file)

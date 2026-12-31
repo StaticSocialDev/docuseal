@@ -233,10 +233,10 @@ module Submissions
         end
       end
 
+      with_headings = !has_previous unless has_previous.nil?
       fill_submitter_fields(submitter, submitter.account, pdfs_index, with_signature_id:, is_flatten:,
                                                                       branch_page_map: page_map,
-                                                                      with_headings: has_previous.nil? ? nil :
-                                                                        !has_previous,
+                                                                      with_headings:,
                                                                       with_submitter_timezone:,
                                                                       with_file_links:,
                                                                       with_timestamp_seconds:,

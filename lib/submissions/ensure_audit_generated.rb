@@ -72,22 +72,7 @@ module Submissions
         wait_for_complete_or_fail(submission)
       else
         event_name = events.present? ? :retry : :start
-        if completion_work
-          Branching::CompletionClaim.with_lock(completion_work, processing_token) do
-            LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
-          end
-          result = Branching::PreparedAttachment.publish(completion_work, processing_token, key:) do |preparation_id|
-            Submissions::GenerateAuditTrail.call(submission, defer_attachment: true, preparation_id:)
-          end
-        else
-          LockEvent.create!(key:, event_name:)
-
-          result = Submissions::GenerateAuditTrail.call(submission)
-
-          LockEvent.create!(key:, event_name: :complete)
-        end
-
-        result
+        publish_generated(submission, key, event_name, completion_work, processing_token)
       end
     rescue ActiveRecord::RecordNotUnique
       sleep WAIT_FOR_RETRY
@@ -99,24 +84,49 @@ module Submissions
       Rollbar.error(e) if defined?(Rollbar)
       Rails.logger.error(e)
 
-      waiting_failure = waiting_for_generator && e.is_a?(GenerationFailed)
-      waiting_timeout = waiting_for_generator && e.is_a?(WaitForCompleteTimeout) &&
-                        !submission.template_page_branching.nil?
-      unless waiting_failure || waiting_timeout || e.is_a?(LostCompletionClaim) || e.is_a?(InvalidCompletionClaim)
-        if completion_work
-          begin
-            Branching::CompletionClaim.with_lock(completion_work, processing_token) { LockEvent.create!(key:, event_name: :fail) }
-          rescue LostCompletionClaim
-            # A stale worker must not mark a replacement worker's audit failed.
-          end
-        else
-          LockEvent.create!(key:, event_name: :fail)
-        end
-      end
+      record_generation_failure(submission, key, completion_work, processing_token, e, waiting_for_generator)
 
       raise
     end
     private_class_method :generate
+
+    def publish_generated(submission, key, event_name, completion_work, processing_token)
+      if completion_work
+        Branching::CompletionClaim.with_lock(completion_work, processing_token) do
+          LockEvent.create!(key:, event_name:, branch_processing_token: processing_token)
+        end
+        result = Branching::PreparedAttachment.publish(completion_work, processing_token, key:) do |preparation_id|
+          Submissions::GenerateAuditTrail.call(submission, defer_attachment: true, preparation_id:)
+        end
+      else
+        LockEvent.create!(key:, event_name:)
+
+        result = Submissions::GenerateAuditTrail.call(submission)
+
+        LockEvent.create!(key:, event_name: :complete)
+      end
+      result
+    end
+    private_class_method :publish_generated
+
+    def record_generation_failure(submission, key, completion_work, processing_token, error, waiting_for_generator)
+      waiting_failure = waiting_for_generator && error.is_a?(GenerationFailed)
+      waiting_timeout = waiting_for_generator && error.is_a?(WaitForCompleteTimeout) &&
+                        !submission.template_page_branching.nil?
+      return if waiting_failure || waiting_timeout || error.is_a?(LostCompletionClaim) ||
+                error.is_a?(InvalidCompletionClaim)
+
+      if completion_work
+        begin
+          Branching::CompletionClaim.with_lock(completion_work, processing_token) { LockEvent.create!(key:, event_name: :fail) }
+        rescue LostCompletionClaim
+          # A stale worker must not mark a replacement worker's audit failed.
+        end
+      else
+        LockEvent.create!(key:, event_name: :fail)
+      end
+    end
+    private_class_method :record_generation_failure
 
     def wait_for_complete_or_fail(submission)
       total_wait_time = 0

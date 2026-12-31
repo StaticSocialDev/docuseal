@@ -10,12 +10,9 @@ class BranchExportAttachmentsController < ApplicationController
 
   def show
     payload = ApplicationRecord.signed_id_verifier.verified(params[:token], purpose: :branch_export_attachment)
-    return head :not_found unless payload.is_a?(Array) && payload.size == 5
+    return head :not_found unless valid_payload?(payload)
 
     submission_id, submitter_id, field_id, attachment_id, expires_at = payload
-    return head :not_found unless submission_id.is_a?(Integer) && submitter_id.is_a?(Integer) &&
-                                  field_id.is_a?(String) && attachment_id.is_a?(String) &&
-                                  (expires_at.nil? || expires_at.is_a?(Integer))
 
     submission = Submission.find(submission_id)
     submission.with_lock do
@@ -25,14 +22,7 @@ class BranchExportAttachmentsController < ApplicationController
       submitter.association(:submission).target = submission
       authorize_branch_export_link!(submitter, expires_at)
       state = Branching::VisiblePages.call(submitter)
-      field = submission.template_fields.find do |item|
-        item['uuid'] == field_id && item['submitter_uuid'] == submitter.uuid
-      end
-      return head :not_found unless field && field['type'].in?(%w[file image signature])
-      return head :not_found if field['areas'].present? && !state['areas_by_field'].key?(field_id)
-      return head :not_found unless Array.wrap(submitter.values[field_id]).include?(attachment_id)
-
-      attachment = submitter.attachments_attachments.includes(:blob).find_by(uuid: attachment_id)
+      attachment = visible_attachment(submission, submitter, state, field_id, attachment_id)
       return head :not_found unless attachment
       return head :unprocessable_content if FilenameUtils.dangerous_extension(attachment.blob.filename)
 
@@ -43,5 +33,26 @@ class BranchExportAttachmentsController < ApplicationController
     end
   rescue Branching::InvalidRoute
     head :not_found
+  end
+
+  private
+
+  def visible_attachment(submission, submitter, state, field_id, attachment_id)
+    field = submission.template_fields.find do |item|
+      item['uuid'] == field_id && item['submitter_uuid'] == submitter.uuid
+    end
+    return unless field && field['type'].in?(%w[file image signature])
+    return if field['areas'].present? && !state['areas_by_field'].key?(field_id)
+    return unless Array.wrap(submitter.values[field_id]).include?(attachment_id)
+
+    submitter.attachments_attachments.includes(:blob).find_by(uuid: attachment_id)
+  end
+
+  def valid_payload?(payload)
+    return false unless payload.is_a?(Array) && payload.size == 5
+
+    submission_id, submitter_id, field_id, attachment_id, expires_at = payload
+    submission_id.is_a?(Integer) && submitter_id.is_a?(Integer) && field_id.is_a?(String) &&
+      attachment_id.is_a?(String) && (expires_at.nil? || expires_at.is_a?(Integer))
   end
 end

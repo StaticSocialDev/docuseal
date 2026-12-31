@@ -20,11 +20,11 @@ module Branching
       unfinished = BranchCompletionWork.where(finished_at: nil)
       cutoff = now - age_seconds
       unstarted = unfinished.where(processing_token: nil, processing_started_at: nil, side_effects_started_at: nil)
-                            .where('created_at <= ?', cutoff)
+                            .where(created_at: ..cutoff)
       preparing = unfinished.where(side_effects_started_at: nil)
                             .where('processing_token IS NOT NULL OR processing_started_at IS NOT NULL')
                             .where('COALESCE(processing_started_at, created_at) <= ?', cutoff)
-      notifying = unfinished.where.not(side_effects_started_at: nil).where('side_effects_started_at <= ?', cutoff)
+      notifying = unfinished.where.not(side_effects_started_at: nil).where(side_effects_started_at: ..cutoff)
 
       {
         observed_at: now.utc.iso8601,

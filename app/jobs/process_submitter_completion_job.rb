@@ -71,59 +71,85 @@ class ProcessSubmitterCompletionJob
       create_completed_submitter!(submitter)
     end
 
-    is_last =
-      if params.key?('is_last')
-        params['is_last']
-      else
-        viewer_uuids = submission.template_submitters.to_a.filter_map { |s| s['uuid'] if s['is_viewer'] }
+    is_last = completion_is_last?(params, submission, submitter)
 
-        incomplete = submission.submitters.where(completed_at: nil)
-        incomplete = incomplete.where.not(uuid: viewer_uuids) if viewer_uuids.present?
+    generate_completion_artifacts!(submitter, submission, completion_work, processing_token, is_last:)
 
-        !incomplete.exists? &&
-          submitter.completed_at == submission.submitters.maximum(:completed_at)
+    begin_completion_notifications!(submitter, completion_work, processing_token)
+
+    run_completion_follow_ups!(params, submitter, submission, completion_work, is_last:)
+    if completion_work && !completion_work.finish_processing!(processing_token)
+      raise LostCompletionClaim, 'Completion processing claim is no longer valid'
+    end
+  rescue StandardError
+    if completion_work && processing_token
+      begin
+        completion_work.release_before_side_effects!(processing_token)
+      rescue StandardError => e
+        Rails.logger.error("Could not release branch completion work #{completion_work.id}: #{e.class}")
       end
+    end
+    raise
+  end
 
+  def completion_is_last?(params, submission, submitter)
+    if params.key?('is_last')
+      params['is_last']
+    else
+      viewer_uuids = submission.template_submitters.to_a.filter_map { |s| s['uuid'] if s['is_viewer'] }
+
+      incomplete = submission.submitters.where(completed_at: nil)
+      incomplete = incomplete.where.not(uuid: viewer_uuids) if viewer_uuids.present?
+
+      !incomplete.exists? &&
+        submitter.completed_at == submission.submitters.maximum(:completed_at)
+    end
+  end
+
+  def generate_completion_artifacts!(submitter, submission, completion_work, processing_token, is_last:)
     if completion_work && !submission.template_page_branching.nil?
       Submissions::EnsureResultGenerated.call(submitter, completion_work:, processing_token:)
     else
       Submissions::EnsureResultGenerated.call(submitter)
     end
 
-    if is_last
-      if submission.account.account_configs.exists?(key: AccountConfig::COMBINE_PDF_RESULT_KEY, value: true)
-        if completion_work && !submission.template_page_branching.nil?
-          Submissions::EnsureCombinedGenerated.call(submitter, completion_work:, processing_token:)
-        else
-          Submissions::EnsureCombinedGenerated.call(submitter)
-        end
-      end
+    return unless is_last
 
+    if submission.account.account_configs.exists?(key: AccountConfig::COMBINE_PDF_RESULT_KEY, value: true)
       if completion_work && !submission.template_page_branching.nil?
-        Submissions::EnsureAuditGenerated.call(submission, completion_work:, processing_token:)
+        Submissions::EnsureCombinedGenerated.call(submitter, completion_work:, processing_token:)
       else
-        Submissions::EnsureAuditGenerated.call(submission)
-      end
-
-    end
-
-    if completion_work
-      # This is a database-only, repeatable bookkeeping step. Finish it before
-      # marking notification delivery ambiguous so a caught failure can retry.
-      BranchCompletionWork.transaction do
-        locked_work = BranchCompletionWork.lock.find(completion_work.id)
-        unless locked_work.processing_token == processing_token && locked_work.side_effects_started_at.nil? &&
-               locked_work.finished_at.nil?
-          raise LostCompletionClaim, 'Completion processing claim is no longer valid'
-        end
-
-        create_completed_documents!(submitter)
-        unless locked_work.begin_side_effects!(processing_token)
-          raise LostCompletionClaim, 'Completion processing claim is no longer valid'
-        end
+        Submissions::EnsureCombinedGenerated.call(submitter)
       end
     end
 
+    if completion_work && !submission.template_page_branching.nil?
+      Submissions::EnsureAuditGenerated.call(submission, completion_work:, processing_token:)
+    else
+      Submissions::EnsureAuditGenerated.call(submission)
+    end
+  end
+
+  def begin_completion_notifications!(submitter, completion_work, processing_token)
+    return unless completion_work
+
+    # This is a database-only, repeatable bookkeeping step. Finish it before
+    # marking notification delivery ambiguous so a caught failure can retry.
+    BranchCompletionWork.transaction do
+      locked_work = BranchCompletionWork.lock.find(completion_work.id)
+      unless locked_work.processing_token == processing_token && locked_work.side_effects_started_at.nil? &&
+             locked_work.finished_at.nil?
+        raise LostCompletionClaim, 'Completion processing claim is no longer valid'
+      end
+
+      create_completed_documents!(submitter)
+      unless locked_work.begin_side_effects!(processing_token)
+        raise LostCompletionClaim, 'Completion processing claim is no longer valid'
+      end
+    end
+  end
+
+  def run_completion_follow_ups!(params, submitter, submission, completion_work, is_last:)
     follow_up_error = nil
     attempt_follow_up = lambda do |&action|
       action.call
@@ -154,18 +180,6 @@ class ProcessSubmitterCompletionJob
 
     attempt_follow_up.call { enqueue_completed_webhooks(submitter, is_last:) }
     raise follow_up_error if follow_up_error
-    if completion_work && !completion_work.finish_processing!(processing_token)
-      raise LostCompletionClaim, 'Completion processing claim is no longer valid'
-    end
-  rescue StandardError
-    if completion_work && processing_token
-      begin
-        completion_work.release_before_side_effects!(processing_token)
-      rescue StandardError => e
-        Rails.logger.error("Could not release branch completion work #{completion_work.id}: #{e.class}")
-      end
-    end
-    raise
   end
 
   def ensure_finished_artifacts!(submitter, submission, completion_work)

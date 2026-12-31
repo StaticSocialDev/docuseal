@@ -17,7 +17,7 @@ class SubmitFormBranchCompletedResultController < ApplicationController
     token = params[:token]
     grant = params[:grant]
     Branching::StaffResult.call(signer.submission, combined: params[:kind] == 'combined',
-                                                   authorize: ->(submission) {
+                                                   authorize: lambda { |submission|
                                                      authorize_branch_completed_result!(submission, slug:, token:,
                                                                                                     grant:)
                                                    }) do |attachment, filename|

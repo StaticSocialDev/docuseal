@@ -13,7 +13,8 @@ module Branching
       raise InvalidRoute, 'Signer answers must be a map' unless values_by_role.is_a?(Hash)
 
       route = Route.new(graph, fields: fields, documents: documents, allow_output_overrides: allow_output_overrides)
-      fields_by_id = fields.to_h { |field| [field['uuid'], field] }
+      fields_by_id = {}
+      fields.each { |field| fields_by_id[field['uuid']] = field }
       answers = {}
 
       loop do
@@ -54,9 +55,7 @@ module Branching
         visible[field['uuid']] = areas.map { |area| copy_data(area) } unless areas.empty?
       end
 
-      if allow_output_overrides && graph.fetch('nodes').values.any? { |node|
-        node['type'] == 'choice' && node.key?('output_overrides')
-      }
+      if allow_output_overrides && output_overrides?(graph)
         output = OutputPages.call(graph: graph, fields: fields, documents: documents, answers: answers)
         unless output['pages'] == result['pages'] && output['pending_field'] == result['pending_field']
           raise InvalidRoute, 'The output page route does not match signer state'
@@ -68,6 +67,12 @@ module Branching
       result.merge('choice_ids' => answers.dup, 'areas_by_field' => areas_by_field)
     end
 
+    def output_overrides?(graph)
+      graph.fetch('nodes').values.any? do |node|
+        node['type'] == 'choice' && node.key?('output_overrides')
+      end
+    end
+
     def copy_data(value)
       case value
       when Hash then value.each_with_object({}) { |(key, item), result| result[key] = copy_data(item) }
@@ -76,6 +81,6 @@ module Branching
       else value
       end
     end
-    private_class_method :build_state, :copy_data
+    private_class_method :build_state, :output_overrides?, :copy_data
   end
 end

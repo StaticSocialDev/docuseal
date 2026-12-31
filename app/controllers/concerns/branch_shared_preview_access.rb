@@ -40,8 +40,8 @@ module BranchSharedPreviewAccess
     end
     protected_template = submission.template&.preferences&.dig('require_phone_2fa') ||
                          submission.template&.preferences&.dig('require_email_2fa')
-    unless latest && latest.completed_at >= SHARED_PREVIEW_TTL.ago && !protected_recipient && !protected_template
-      raise Branching::InvalidRoute, 'The shared download is unavailable'
-    end
+    return if latest && latest.completed_at >= SHARED_PREVIEW_TTL.ago && !protected_recipient && !protected_template
+
+    raise Branching::InvalidRoute, 'The shared download is unavailable'
   end
 end

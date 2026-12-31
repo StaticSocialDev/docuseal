@@ -12,23 +12,26 @@ RSpec.describe Branching::CheckboxGroup do
      { 'field_uuid' => 'entity', 'value' => 'Entity or trust' }]
   end
 
-  def checkbox(id, y)
+  def checkbox(id, y_position)
     { 'uuid' => id, 'submitter_uuid' => 'customer', 'name' => id, 'type' => 'checkbox', 'required' => false,
       'preferences' => {}, 'areas' => [{ 'attachment_uuid' => 'document', 'page' => 0,
-                                         'x' => 0.1, 'y' => y, 'w' => 0.02, 'h' => 0.02 }] }
+                                         'x' => 0.1, 'y' => y_position, 'w' => 0.02, 'h' => 0.02 }] }
   end
 
   def convert(**overrides)
     counter = 0
-    described_class.convert(**{ fields: fields, selections: selections, name: 'Purchaser type',
-                                required: true, references: [],
-                                uuid_generator: -> { counter += 1; "new-#{counter}" } }.merge(overrides))
+    described_class.convert(fields: fields, selections: selections, name: 'Purchaser type',
+                            required: true, references: [],
+                            uuid_generator: lambda {
+                              counter += 1
+                              "new-#{counter}"
+                            }, **overrides)
   end
 
   it 'combines selected checkboxes into one radio field while preserving their coordinates and other fields' do
     result = convert
     group = result.first
-    expect(result.map { |field| field['uuid'] }).to eq(%w[new-1 other])
+    expect(result.map { |field| field.fetch('uuid') }).to eq(%w[new-1 other])
     expect(group.slice('type', 'name', 'required', 'submitter_uuid')).to eq(
       'type' => 'radio', 'name' => 'Purchaser type', 'required' => true, 'submitter_uuid' => 'customer'
     )
@@ -64,7 +67,9 @@ RSpec.describe Branching::CheckboxGroup do
                     { 'field_uuid' => 'entity', 'value' => 'Entity or trust' },
                     { 'field_uuid' => 'custodial', 'value' => 'Custodial or other' }]
     group = convert(selections: four_choices).first
-    expect(group['options'].map { |option| option['value'] }).to eq(four_choices.map { |item| item['value'] })
+    expect(group['options'].map { |option| option.fetch('value') }).to eq(
+      four_choices.map { |item| item.fetch('value') }
+    )
     expect(group['areas'].map { |area| [area['y'], area['option_uuid']] }).to eq(
       [[0.10, 'new-2'], [0.15, 'new-3'], [0.25, 'new-4'], [0.30, 'new-5']]
     )
